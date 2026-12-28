@@ -139,10 +139,11 @@ export function App() {
 
       {toast && (
         <div
-          className={`flex shrink-0 items-center justify-between gap-2 px-3 py-2 text-xs ${
+          role={toast.type === 'error' ? 'alert' : 'status'}
+          className={`fixed top-[max(0.5rem,env(safe-area-inset-top))] right-3 left-3 z-[60] flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs shadow-lg backdrop-blur-sm ${
             toast.type === 'error'
-              ? 'bg-rose-950/90 text-rose-200'
-              : 'bg-sky-950/90 text-sky-200'
+              ? 'border-rose-700/80 bg-rose-950/95 text-rose-100'
+              : 'border-sky-700/80 bg-sky-950/95 text-sky-100'
           }`}
         >
           <div className="min-w-0 flex-1">

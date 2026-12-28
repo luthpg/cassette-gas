@@ -7,16 +7,47 @@ import { getValidSession } from '../lib/google-oauth.ts';
 const SCRIPT_API_BASE = 'https://script.googleapis.com/v1';
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const APPS_SCRIPT_SETTINGS_URL = 'https://script.google.com/home/usersettings';
+const VALID_GAS_FILE_TYPES = new Set<GasFileType>([
+  'SERVER_JS',
+  'HTML',
+  'JSON',
+]);
 
 export const gasRoutes = new Hono<{ Bindings: Env }>();
+
+function isValidGasFile(
+  value: unknown,
+): value is { name: string; type: GasFileType; source: string } {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.name === 'string' &&
+    candidate.name.trim().length > 0 &&
+    typeof candidate.type === 'string' &&
+    VALID_GAS_FILE_TYPES.has(candidate.type as GasFileType) &&
+    typeof candidate.source === 'string'
+  );
+}
 
 async function proxyGoogleApi(
   c: Context<{ Bindings: Env }>,
   url: string,
   init: RequestInit = {},
 ): Promise<Response> {
-  const session = await getValidSession(c);
-  if (!session) {
+  const sessionResult = await getValidSession(c);
+  if (!sessionResult.ok) {
+    if (sessionResult.reason === 'transient_error') {
+      return c.json(
+        {
+          error: 'AUTH_REFRESH_UNAVAILABLE',
+          message:
+            'Google 認証トークンの更新に一時的に失敗しました。しばらくしてから再度お試しください。',
+        },
+        503,
+      );
+    }
     return c.json(
       {
         error: 'UNAUTHENTICATED',
@@ -27,7 +58,7 @@ async function proxyGoogleApi(
   }
 
   const headers = new Headers(init.headers);
-  headers.set('Authorization', `Bearer ${session.accessToken}`);
+  headers.set('Authorization', `Bearer ${sessionResult.session.accessToken}`);
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
@@ -74,10 +105,8 @@ async function proxyGoogleApi(
     return c.json({ ok: true });
   }
 
-  return new Response(text, {
-    status: res.status,
-    headers: { 'Content-Type': 'application/json; charset=utf-8' },
-  });
+  c.header('Content-Type', 'application/json; charset=utf-8');
+  return c.newResponse(text, res.status as ContentfulStatusCode);
 }
 
 gasRoutes.get('/projects', async (c) => {
@@ -91,8 +120,25 @@ gasRoutes.get('/projects', async (c) => {
 });
 
 gasRoutes.post('/projects', async (c) => {
-  const body = (await c.req.json()) as { title?: string; parentId?: string };
-  const title = body.title?.trim();
+  let rawBody: unknown;
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return c.json(
+      { error: 'BAD_REQUEST', message: 'リクエスト形式が不正です。' },
+      400,
+    );
+  }
+
+  if (typeof rawBody !== 'object' || rawBody === null) {
+    return c.json(
+      { error: 'BAD_REQUEST', message: 'リクエスト形式が不正です。' },
+      400,
+    );
+  }
+
+  const body = rawBody as { title?: unknown; parentId?: unknown };
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
   if (!title) {
     return c.json(
       { error: 'BAD_REQUEST', message: 'プロジェクト名を入力してください。' },
@@ -100,8 +146,15 @@ gasRoutes.post('/projects', async (c) => {
     );
   }
 
+  if (body.parentId !== undefined && typeof body.parentId !== 'string') {
+    return c.json(
+      { error: 'BAD_REQUEST', message: 'parentId の形式が不正です。' },
+      400,
+    );
+  }
+
   const payload: { title: string; parentId?: string } = { title };
-  if (body.parentId?.trim()) {
+  if (typeof body.parentId === 'string' && body.parentId.trim()) {
     payload.parentId = body.parentId.trim();
   }
 
@@ -123,13 +176,34 @@ gasRoutes.get('/projects/:scriptId/content', async (c) => {
 
 gasRoutes.put('/projects/:scriptId/content', async (c) => {
   const scriptId = encodeURIComponent(c.req.param('scriptId'));
-  const body = (await c.req.json()) as {
-    files?: Array<{ name: string; type: GasFileType; source: string }>;
-  };
-
-  if (!Array.isArray(body.files) || body.files.length === 0) {
+  let rawBody: unknown;
+  try {
+    rawBody = await c.req.json();
+  } catch {
     return c.json(
-      { error: 'BAD_REQUEST', message: '送信するファイルがありません。' },
+      { error: 'BAD_REQUEST', message: 'リクエスト形式が不正です。' },
+      400,
+    );
+  }
+
+  if (typeof rawBody !== 'object' || rawBody === null) {
+    return c.json(
+      { error: 'BAD_REQUEST', message: 'リクエスト形式が不正です。' },
+      400,
+    );
+  }
+
+  const body = rawBody as { files?: unknown };
+  if (
+    !Array.isArray(body.files) ||
+    body.files.length === 0 ||
+    !body.files.every(isValidGasFile)
+  ) {
+    return c.json(
+      {
+        error: 'BAD_REQUEST',
+        message: '送信するファイルの形式が不正、または空です。',
+      },
       400,
     );
   }

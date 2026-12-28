@@ -19,8 +19,58 @@ import { deleteProject, getAllProjects, putProject } from '../lib/db.ts';
 import {
   buildRemoteSnapshot,
   getFileKey,
+  isProjectDirty,
   parseDeployments,
 } from '../lib/snapshot.ts';
+
+const JS_RESERVED_WORDS = new Set([
+  'await',
+  'break',
+  'case',
+  'catch',
+  'class',
+  'const',
+  'continue',
+  'debugger',
+  'default',
+  'delete',
+  'do',
+  'else',
+  'enum',
+  'export',
+  'extends',
+  'false',
+  'finally',
+  'for',
+  'function',
+  'if',
+  'implements',
+  'import',
+  'in',
+  'instanceof',
+  'interface',
+  'let',
+  'new',
+  'null',
+  'package',
+  'private',
+  'protected',
+  'public',
+  'return',
+  'static',
+  'super',
+  'switch',
+  'this',
+  'throw',
+  'true',
+  'try',
+  'typeof',
+  'var',
+  'void',
+  'while',
+  'with',
+  'yield',
+]);
 
 interface AppState {
   auth: AuthStatus;
@@ -37,13 +87,19 @@ interface AppState {
   selectProject: (scriptId: string) => void;
   selectFile: (fileKey: string) => void;
   createProject: (title: string) => Promise<boolean>;
-  cloneProject: (scriptId: string) => Promise<boolean>;
+  cloneProject: (
+    scriptId: string,
+    options?: { force?: boolean },
+  ) => Promise<boolean>;
   pullActiveProject: () => Promise<boolean>;
   pushActiveProject: () => Promise<boolean>;
   updateFileSource: (fileKey: string, source: string) => Promise<void>;
-  addFile: (name: string, type: Exclude<GasFileType, 'JSON'>) => Promise<void>;
-  renameFile: (fileKey: string, newName: string) => Promise<void>;
-  deleteFile: (fileKey: string) => Promise<void>;
+  addFile: (
+    name: string,
+    type: Exclude<GasFileType, 'JSON'>,
+  ) => Promise<boolean>;
+  renameFile: (fileKey: string, newName: string) => Promise<boolean>;
+  deleteFile: (fileKey: string) => Promise<boolean>;
   removeLocalProject: (scriptId: string) => Promise<void>;
   clearToast: () => void;
 }
@@ -62,6 +118,33 @@ function formatError(err: unknown): { message: string; actionUrl?: string } {
     return { message: err.message };
   }
   return { message: '予期しないエラーが発生しました。' };
+}
+
+function isUnauthorizedError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 401;
+}
+
+function toSafeFunctionName(raw: string): string {
+  const sanitized = raw.replace(/[^a-zA-Z0-9_$]/g, '_');
+  if (
+    /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(sanitized) &&
+    !JS_RESERVED_WORDS.has(sanitized)
+  ) {
+    return sanitized;
+  }
+  return 'myFunction';
+}
+
+function snapshotsEqual(
+  a: Record<string, string>,
+  b: Record<string, string>,
+): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) {
+    return false;
+  }
+  return keysA.every((key) => key in b && a[key] === b[key]);
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -111,11 +194,16 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   logout: async () => {
-    await logoutApi();
-    set({
-      auth: { authenticated: false },
-      toast: { type: 'info', message: 'ログアウトしました。' },
-    });
+    try {
+      await logoutApi();
+      set({
+        auth: { authenticated: false },
+        toast: { type: 'info', message: 'ログアウトしました。' },
+      });
+    } catch (err) {
+      const { message, actionUrl } = formatError(err);
+      set({ toast: { type: 'error', message, actionUrl } });
+    }
   },
 
   selectProject: (scriptId) => {
@@ -174,16 +262,33 @@ export const useAppStore = create<AppState>((set, get) => ({
       return true;
     } catch (err) {
       const { message, actionUrl } = formatError(err);
-      set({ syncing: false, toast: { type: 'error', message, actionUrl } });
+      set((state) => ({
+        auth: isUnauthorizedError(err) ? { authenticated: false } : state.auth,
+        syncing: false,
+        toast: { type: 'error', message, actionUrl },
+      }));
       return false;
     }
   },
 
-  cloneProject: async (rawScriptId) => {
+  cloneProject: async (rawScriptId, options) => {
     const scriptId = rawScriptId.trim();
     if (!scriptId) {
       return false;
     }
+
+    const existingBefore = get().projects.find((p) => p.scriptId === scriptId);
+    if (existingBefore && isProjectDirty(existingBefore) && !options?.force) {
+      set({
+        toast: {
+          type: 'error',
+          message:
+            '未 Push のローカル変更があるため、再 Clone を中断しました。',
+        },
+      });
+      return false;
+    }
+
     set({ syncing: true, toast: null });
     try {
       const [meta, content, deploymentsRes] = await Promise.all([
@@ -193,6 +298,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       ]);
 
       const existing = get().projects.find((p) => p.scriptId === scriptId);
+      if (existing && isProjectDirty(existing) && !options?.force) {
+        set({
+          syncing: false,
+          toast: {
+            type: 'error',
+            message:
+              'Clone 中にローカル変更が検出されたため、上書きを中断しました。',
+          },
+        });
+        return false;
+      }
+
       const files: LocalGasFile[] = content.files.map((f) => ({
         name: f.name,
         type: f.type,
@@ -226,25 +343,50 @@ export const useAppStore = create<AppState>((set, get) => ({
       return true;
     } catch (err) {
       const { message, actionUrl } = formatError(err);
-      set({ syncing: false, toast: { type: 'error', message, actionUrl } });
+      set((state) => ({
+        auth: isUnauthorizedError(err) ? { authenticated: false } : state.auth,
+        syncing: false,
+        toast: { type: 'error', message, actionUrl },
+      }));
       return false;
     }
   },
 
   pullActiveProject: async () => {
-    const { activeScriptId, activeFileKey, projects } = get();
+    const { activeScriptId, projects } = get();
     const current = projects.find((p) => p.scriptId === activeScriptId);
     if (!current) {
       return false;
     }
 
+    const targetScriptId = current.scriptId;
+    const startSnapshot = buildRemoteSnapshot(current.files);
+
     set({ syncing: true, toast: null });
     try {
       const [meta, content, deploymentsRes] = await Promise.all([
-        getGasProjectMeta(current.scriptId),
-        getGasProjectContent(current.scriptId),
-        listGasDeployments(current.scriptId).catch(() => ({ deployments: [] })),
+        getGasProjectMeta(targetScriptId),
+        getGasProjectContent(targetScriptId),
+        listGasDeployments(targetScriptId).catch(() => ({ deployments: [] })),
       ]);
+
+      const latestProject = get().projects.find(
+        (p) => p.scriptId === targetScriptId,
+      );
+      if (
+        !latestProject ||
+        !snapshotsEqual(buildRemoteSnapshot(latestProject.files), startSnapshot)
+      ) {
+        set({
+          syncing: false,
+          toast: {
+            type: 'error',
+            message:
+              'Pull 中にローカル編集が行われたため、上書きを中断しました。',
+          },
+        });
+        return false;
+      }
 
       const files: LocalGasFile[] = content.files.map((f) => ({
         name: f.name,
@@ -254,7 +396,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const parsedDeployments = parseDeployments(deploymentsRes.deployments);
 
       const updated: LocalProject = {
-        ...current,
+        ...latestProject,
         title: meta.title,
         files,
         remoteSnapshot: buildRemoteSnapshot(files),
@@ -264,20 +406,31 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       await putProject(updated);
       const nextProjects = await getAllProjects();
-      const stillExists = files.some((f) => getFileKey(f) === activeFileKey);
 
-      set({
-        projects: nextProjects,
-        activeFileKey: stillExists
-          ? activeFileKey
-          : pickInitialFileKey(updated.files),
-        syncing: false,
-        toast: { type: 'info', message: 'リモートから pull しました。' },
+      set((state) => {
+        const isStillActive = state.activeScriptId === targetScriptId;
+        const stillExists = files.some(
+          (f) => getFileKey(f) === state.activeFileKey,
+        );
+        return {
+          projects: nextProjects,
+          activeFileKey: isStillActive
+            ? stillExists
+              ? state.activeFileKey
+              : pickInitialFileKey(updated.files)
+            : state.activeFileKey,
+          syncing: false,
+          toast: { type: 'info', message: 'リモートから pull しました。' },
+        };
       });
       return true;
     } catch (err) {
       const { message, actionUrl } = formatError(err);
-      set({ syncing: false, toast: { type: 'error', message, actionUrl } });
+      set((state) => ({
+        auth: isUnauthorizedError(err) ? { authenticated: false } : state.auth,
+        syncing: false,
+        toast: { type: 'error', message, actionUrl },
+      }));
       return false;
     }
   },
@@ -289,22 +442,25 @@ export const useAppStore = create<AppState>((set, get) => ({
       return false;
     }
 
+    const targetScriptId = current.scriptId;
+    const sentFiles = current.files;
+
     set({ syncing: true, toast: null });
     try {
-      const res = await updateGasProjectContent(
-        current.scriptId,
-        current.files,
-      );
-      const files: LocalGasFile[] = res.files.map((f) => ({
+      const res = await updateGasProjectContent(targetScriptId, sentFiles);
+      const remoteFiles: LocalGasFile[] = res.files.map((f) => ({
         name: f.name,
         type: f.type,
         source: f.source,
       }));
+      const nextRemoteSnapshot = buildRemoteSnapshot(remoteFiles);
+
+      const latestProject =
+        get().projects.find((p) => p.scriptId === targetScriptId) ?? current;
 
       const updated: LocalProject = {
-        ...current,
-        files,
-        remoteSnapshot: buildRemoteSnapshot(files),
+        ...latestProject,
+        remoteSnapshot: nextRemoteSnapshot,
         lastSyncedAt: new Date().toISOString(),
       };
 
@@ -318,7 +474,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       return true;
     } catch (err) {
       const { message, actionUrl } = formatError(err);
-      set({ syncing: false, toast: { type: 'error', message, actionUrl } });
+      set((state) => ({
+        auth: isUnauthorizedError(err) ? { authenticated: false } : state.auth,
+        syncing: false,
+        toast: { type: 'error', message, actionUrl },
+      }));
       return false;
     }
   },
@@ -340,7 +500,18 @@ export const useAppStore = create<AppState>((set, get) => ({
         p.scriptId === updated.scriptId ? updated : p,
       ),
     });
-    await putProject(updated);
+    try {
+      await putProject(updated);
+    } catch (err) {
+      const { message, actionUrl } = formatError(err);
+      set({
+        toast: {
+          type: 'error',
+          message: `ローカル保存に失敗しました: ${message}`,
+          actionUrl,
+        },
+      });
+    }
   },
 
   addFile: async (rawName, type) => {
@@ -348,7 +519,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const current = projects.find((p) => p.scriptId === activeScriptId);
     const name = rawName.trim().replace(/\.(gs|js|html)$/i, '');
     if (!current || !name) {
-      return;
+      return false;
     }
 
     const newFile: LocalGasFile = {
@@ -357,40 +528,53 @@ export const useAppStore = create<AppState>((set, get) => ({
       source:
         type === 'HTML'
           ? '<!doctype html>\n<html>\n  <body>\n    \n  </body>\n</html>\n'
-          : `function ${name.replace(/[^a-zA-Z0-9_$]/g, '_')}() {\n  \n}\n`,
+          : `function ${toSafeFunctionName(name)}() {\n  \n}\n`,
     };
     const key = getFileKey(newFile);
     if (current.files.some((f) => getFileKey(f) === key)) {
       set({
         toast: { type: 'error', message: '同名のファイルがすでに存在します。' },
       });
-      return;
+      return false;
     }
 
     const updated: LocalProject = {
       ...current,
       files: [...current.files, newFile],
     };
-    await putProject(updated);
-    set({
-      projects: projects.map((p) =>
-        p.scriptId === updated.scriptId ? updated : p,
-      ),
-      activeFileKey: key,
-    });
+    try {
+      await putProject(updated);
+      set((state) => ({
+        projects: state.projects.map((p) =>
+          p.scriptId === updated.scriptId ? updated : p,
+        ),
+        activeFileKey: key,
+      }));
+      return true;
+    } catch (err) {
+      const { message, actionUrl } = formatError(err);
+      set({
+        toast: {
+          type: 'error',
+          message: `ファイルの保存に失敗しました: ${message}`,
+          actionUrl,
+        },
+      });
+      return false;
+    }
   },
 
   renameFile: async (fileKey, rawNewName) => {
-    const { activeScriptId, activeFileKey, projects } = get();
+    const { activeScriptId, projects } = get();
     const current = projects.find((p) => p.scriptId === activeScriptId);
     const newName = rawNewName.trim().replace(/\.(gs|js|html)$/i, '');
     if (!current || !newName) {
-      return;
+      return false;
     }
 
     const target = current.files.find((f) => getFileKey(f) === fileKey);
     if (!target || target.type === 'JSON') {
-      return;
+      return false;
     }
 
     const nextKey = getFileKey({ type: target.type, name: newName });
@@ -401,7 +585,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({
         toast: { type: 'error', message: '同名のファイルがすでに存在します。' },
       });
-      return;
+      return false;
     }
 
     const updated: LocalProject = {
@@ -410,52 +594,94 @@ export const useAppStore = create<AppState>((set, get) => ({
         getFileKey(f) === fileKey ? { ...f, name: newName } : f,
       ),
     };
-    await putProject(updated);
-    set({
-      projects: projects.map((p) =>
-        p.scriptId === updated.scriptId ? updated : p,
-      ),
-      activeFileKey: activeFileKey === fileKey ? nextKey : activeFileKey,
-    });
+    try {
+      await putProject(updated);
+      set((state) => ({
+        projects: state.projects.map((p) =>
+          p.scriptId === updated.scriptId ? updated : p,
+        ),
+        activeFileKey:
+          state.activeFileKey === fileKey ? nextKey : state.activeFileKey,
+      }));
+      return true;
+    } catch (err) {
+      const { message, actionUrl } = formatError(err);
+      set({
+        toast: {
+          type: 'error',
+          message: `ファイル名の変更に失敗しました: ${message}`,
+          actionUrl,
+        },
+      });
+      return false;
+    }
   },
 
   deleteFile: async (fileKey) => {
-    const { activeScriptId, activeFileKey, projects } = get();
+    const { activeScriptId, projects } = get();
     const current = projects.find((p) => p.scriptId === activeScriptId);
     if (!current) {
-      return;
+      return false;
     }
 
     const target = current.files.find((f) => getFileKey(f) === fileKey);
     if (!target || target.type === 'JSON') {
-      return;
+      return false;
     }
 
     const nextFiles = current.files.filter((f) => getFileKey(f) !== fileKey);
     const updated: LocalProject = { ...current, files: nextFiles };
-    await putProject(updated);
-
-    set({
-      projects: projects.map((p) =>
-        p.scriptId === updated.scriptId ? updated : p,
-      ),
-      activeFileKey:
-        activeFileKey === fileKey
-          ? pickInitialFileKey(nextFiles)
-          : activeFileKey,
-    });
+    try {
+      await putProject(updated);
+      set((state) => ({
+        projects: state.projects.map((p) =>
+          p.scriptId === updated.scriptId ? updated : p,
+        ),
+        activeFileKey:
+          state.activeFileKey === fileKey
+            ? pickInitialFileKey(nextFiles)
+            : state.activeFileKey,
+      }));
+      return true;
+    } catch (err) {
+      const { message, actionUrl } = formatError(err);
+      set({
+        toast: {
+          type: 'error',
+          message: `ファイルの削除に失敗しました: ${message}`,
+          actionUrl,
+        },
+      });
+      return false;
+    }
   },
 
   removeLocalProject: async (scriptId) => {
-    await deleteProject(scriptId);
-    const projects = await getAllProjects();
-    const nextActive = projects[0] ?? null;
-    set({
-      projects,
-      activeScriptId: nextActive?.scriptId ?? null,
-      activeFileKey: nextActive ? pickInitialFileKey(nextActive.files) : null,
-      toast: { type: 'info', message: 'ローカルからプロジェクトを削除しました。' },
-    });
+    try {
+      await deleteProject(scriptId);
+      const projects = await getAllProjects();
+      const nextActive = projects[0] ?? null;
+      set({
+        projects,
+        activeScriptId: nextActive?.scriptId ?? null,
+        activeFileKey: nextActive
+          ? pickInitialFileKey(nextActive.files)
+          : null,
+        toast: {
+          type: 'info',
+          message: 'ローカルからプロジェクトを削除しました。',
+        },
+      });
+    } catch (err) {
+      const { message, actionUrl } = formatError(err);
+      set({
+        toast: {
+          type: 'error',
+          message: `プロジェクトの削除に失敗しました: ${message}`,
+          actionUrl,
+        },
+      });
+    }
   },
 
   clearToast: () => set({ toast: null }),

@@ -29,12 +29,26 @@ export interface OAuthTransaction {
   codeVerifier: string;
 }
 
+export type SessionResult =
+  | { ok: true; session: SessionData }
+  | { ok: false; reason: 'unauthenticated' | 'transient_error' };
+
 interface GoogleTokenResponse {
   access_token: string;
   expires_in: number;
   refresh_token?: string;
   scope?: string;
   token_type?: string;
+}
+
+export class TokenRefreshError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'TokenRefreshError';
+    this.status = status;
+  }
 }
 
 export function isSecureRequest(c: Context): boolean {
@@ -116,7 +130,10 @@ export async function refreshAccessToken(params: {
 
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`Token refresh failed (${res.status}): ${text}`);
+    throw new TokenRefreshError(
+      `Token refresh failed (${res.status}): ${text}`,
+      res.status,
+    );
   }
 
   return (await res.json()) as GoogleTokenResponse;
@@ -159,26 +176,26 @@ export function clearSessionCookie(c: Context): void {
 
 export async function getValidSession(
   c: Context<{ Bindings: Env }>,
-): Promise<SessionData | null> {
+): Promise<SessionResult> {
   const raw = getCookie(c, SESSION_COOKIE_NAME);
   if (!raw) {
-    return null;
+    return { ok: false, reason: 'unauthenticated' };
   }
 
   const session = await decryptJson<SessionData>(raw, c.env.SESSION_SECRET);
   if (!session) {
     clearSessionCookie(c);
-    return null;
+    return { ok: false, reason: 'unauthenticated' };
   }
 
   const needsRefresh = session.expiresAt - Date.now() < 60_000;
   if (!needsRefresh) {
-    return session;
+    return { ok: true, session };
   }
 
   if (!session.refreshToken) {
     clearSessionCookie(c);
-    return null;
+    return { ok: false, reason: 'unauthenticated' };
   }
 
   try {
@@ -194,9 +211,15 @@ export async function getValidSession(
       email: session.email,
     };
     await writeSessionCookie(c, nextSession);
-    return nextSession;
-  } catch {
-    clearSessionCookie(c);
-    return null;
+    return { ok: true, session: nextSession };
+  } catch (err) {
+    if (
+      err instanceof TokenRefreshError &&
+      (err.status === 400 || err.status === 401)
+    ) {
+      clearSessionCookie(c);
+      return { ok: false, reason: 'unauthenticated' };
+    }
+    return { ok: false, reason: 'transient_error' };
   }
 }

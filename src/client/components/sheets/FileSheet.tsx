@@ -25,6 +25,7 @@ export function FileSheet({ open, onClose }: FileSheetProps) {
 
   const [newName, setNewName] = useState('');
   const [newType, setNewType] = useState<'SERVER_JS' | 'HTML'>('SERVER_JS');
+  const [pending, setPending] = useState(false);
 
   const project = projects.find((p) => p.scriptId === activeScriptId);
   if (!open || !project) {
@@ -100,32 +101,46 @@ export function FileSheet({ open, onClose }: FileSheetProps) {
                   <div className="ml-2 flex items-center gap-1">
                     <button
                       type="button"
-                      onClick={() => {
+                      disabled={pending}
+                      onClick={async () => {
                         const next = window.prompt(
                           '新しいファイル名（拡張子なし）',
                           file.name,
                         );
-                        if (next && next.trim() !== file.name) {
-                          void renameFile(key, next.trim());
+                        if (!next || next.trim() === file.name) {
+                          return;
+                        }
+                        setPending(true);
+                        try {
+                          await renameFile(key, next.trim());
+                        } finally {
+                          setPending(false);
                         }
                       }}
-                      className="rounded-lg p-1.5 text-slate-400 active:bg-slate-800"
+                      className="rounded-lg p-1.5 text-slate-400 active:bg-slate-800 disabled:opacity-40"
                       aria-label="名前変更"
                     >
                       <Pencil className="h-4 w-4" />
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
+                      disabled={pending}
+                      onClick={async () => {
                         if (
-                          window.confirm(
+                          !window.confirm(
                             `${getFileDisplayName(file)} を削除しますか？`,
                           )
                         ) {
-                          void deleteFile(key);
+                          return;
+                        }
+                        setPending(true);
+                        try {
+                          await deleteFile(key);
+                        } finally {
+                          setPending(false);
                         }
                       }}
-                      className="rounded-lg p-1.5 text-slate-400 active:bg-slate-800 active:text-rose-400"
+                      className="rounded-lg p-1.5 text-slate-400 active:bg-slate-800 active:text-rose-400 disabled:opacity-40"
                       aria-label="削除"
                     >
                       <Trash2 className="h-4 w-4" />
@@ -140,21 +155,29 @@ export function FileSheet({ open, onClose }: FileSheetProps) {
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (!newName.trim()) {
+            if (!newName.trim() || pending) {
               return;
             }
-            await addFile(newName.trim(), newType);
-            setNewName('');
-            onClose();
+            setPending(true);
+            try {
+              const ok = await addFile(newName.trim(), newType);
+              if (ok) {
+                setNewName('');
+                onClose();
+              }
+            } finally {
+              setPending(false);
+            }
           }}
           className="flex items-center gap-2 border-t border-slate-800 p-3"
         >
           <select
             value={newType}
+            disabled={pending}
             onChange={(e) =>
               setNewType(e.target.value as 'SERVER_JS' | 'HTML')
             }
-            className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-200"
+            className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-base text-slate-200 disabled:opacity-40"
           >
             <option value="SERVER_JS">.gs</option>
             <option value="HTML">.html</option>
@@ -162,13 +185,14 @@ export function FileSheet({ open, onClose }: FileSheetProps) {
           <input
             type="text"
             value={newName}
+            disabled={pending}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="新規ファイル名"
-            className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-sky-500"
+            className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-base text-slate-100 outline-none focus:border-sky-500 disabled:opacity-40"
           />
           <button
             type="submit"
-            disabled={!newName.trim()}
+            disabled={!newName.trim() || pending}
             className="flex shrink-0 items-center gap-1 rounded-xl bg-sky-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-40"
           >
             <Plus className="h-4 w-4" />

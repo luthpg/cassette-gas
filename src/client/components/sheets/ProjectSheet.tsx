@@ -1,7 +1,7 @@
 import { FolderKanban, Plus, RefreshCw, Trash2, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { DriveScriptItem } from '../../../shared/types.ts';
-import { listDriveScripts } from '../../lib/api.ts';
+import { ApiError, listDriveScripts } from '../../lib/api.ts';
 import { isProjectDirty } from '../../lib/snapshot.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
 
@@ -16,6 +16,7 @@ export function ProjectSheet({ open, onClose }: ProjectSheetProps) {
     projects,
     activeScriptId,
     syncing,
+    refreshAuth,
     selectProject,
     createProject,
     cloneProject,
@@ -27,17 +28,55 @@ export function ProjectSheet({ open, onClose }: ProjectSheetProps) {
   const [cloneId, setCloneId] = useState('');
   const [driveScripts, setDriveScripts] = useState<DriveScriptItem[]>([]);
   const [loadingDrive, setLoadingDrive] = useState(false);
+  const [driveError, setDriveError] = useState<string | null>(null);
+
+  const fetchDriveScripts = useCallback(() => {
+    setLoadingDrive(true);
+    setDriveError(null);
+    listDriveScripts()
+      .then((items) => setDriveScripts(items))
+      .catch((err: unknown) => {
+        setDriveScripts([]);
+        if (err instanceof ApiError) {
+          setDriveError(err.message);
+          if (err.status === 401) {
+            void refreshAuth();
+          }
+        } else if (err instanceof Error) {
+          setDriveError(err.message);
+        } else {
+          setDriveError('Google Drive の一覧取得に失敗しました。');
+        }
+      })
+      .finally(() => setLoadingDrive(false));
+  }, [refreshAuth]);
 
   useEffect(() => {
     if (!open || tab !== 'clone' || !auth.authenticated) {
       return;
     }
-    setLoadingDrive(true);
-    listDriveScripts()
-      .then((items) => setDriveScripts(items))
-      .catch(() => setDriveScripts([]))
-      .finally(() => setLoadingDrive(false));
-  }, [open, tab, auth.authenticated]);
+    fetchDriveScripts();
+  }, [open, tab, auth.authenticated, fetchDriveScripts]);
+
+  const handleClone = async (rawId: string): Promise<boolean> => {
+    const id = rawId.trim();
+    if (!id || syncing) {
+      return false;
+    }
+    const existing = projects.find((p) => p.scriptId === id);
+    let force = false;
+    if (existing && isProjectDirty(existing)) {
+      if (
+        !window.confirm(
+          `「${existing.title}」には未 Push のローカル変更があります。リモートの内容で上書きして再 Clone しますか？`,
+        )
+      ) {
+        return false;
+      }
+      force = true;
+    }
+    return cloneProject(id, { force });
+  };
 
   if (!open) {
     return null;
@@ -182,7 +221,7 @@ export function ProjectSheet({ open, onClose }: ProjectSheetProps) {
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
                   placeholder="例: My Mobile Script"
-                  className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none focus:border-sky-500"
+                  className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-base text-slate-100 outline-none focus:border-sky-500"
                 />
               </label>
               <button
@@ -201,10 +240,7 @@ export function ProjectSheet({ open, onClose }: ProjectSheetProps) {
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  if (!cloneId.trim() || syncing) {
-                    return;
-                  }
-                  const ok = await cloneProject(cloneId.trim());
+                  const ok = await handleClone(cloneId);
                   if (ok) {
                     setCloneId('');
                     onClose();
@@ -219,7 +255,7 @@ export function ProjectSheet({ open, onClose }: ProjectSheetProps) {
                     value={cloneId}
                     onChange={(e) => setCloneId(e.target.value)}
                     placeholder="1abcDEF..."
-                    className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
+                    className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 font-mono text-base text-slate-100 outline-none focus:border-sky-500"
                   />
                 </label>
                 <button
@@ -236,14 +272,9 @@ export function ProjectSheet({ open, onClose }: ProjectSheetProps) {
                   <span>Google Drive の GAS プロジェクト</span>
                   <button
                     type="button"
-                    onClick={() => {
-                      setLoadingDrive(true);
-                      listDriveScripts()
-                        .then((items) => setDriveScripts(items))
-                        .catch(() => setDriveScripts([]))
-                        .finally(() => setLoadingDrive(false));
-                    }}
-                    className="flex items-center gap-1 text-sky-400"
+                    disabled={loadingDrive}
+                    onClick={fetchDriveScripts}
+                    className="flex items-center gap-1 text-sky-400 disabled:opacity-40"
                   >
                     <RefreshCw
                       className={`h-3.5 w-3.5 ${loadingDrive ? 'animate-spin' : ''}`}
@@ -256,6 +287,17 @@ export function ProjectSheet({ open, onClose }: ProjectSheetProps) {
                   <p className="py-4 text-center text-xs text-slate-400">
                     読み込み中...
                   </p>
+                ) : driveError ? (
+                  <div className="space-y-2 rounded-xl border border-rose-800/70 bg-rose-950/40 p-3 text-center">
+                    <p className="text-xs text-rose-200">{driveError}</p>
+                    <button
+                      type="button"
+                      onClick={fetchDriveScripts}
+                      className="rounded-lg bg-rose-900/70 px-3 py-1.5 text-xs font-medium text-rose-100 active:bg-rose-800"
+                    >
+                      再試行
+                    </button>
+                  </div>
                 ) : driveScripts.length === 0 ? (
                   <p className="py-4 text-center text-xs text-slate-500">
                     見つかりませんでした（ID 直接入力も利用できます）
@@ -268,7 +310,7 @@ export function ProjectSheet({ open, onClose }: ProjectSheetProps) {
                         type="button"
                         disabled={syncing}
                         onClick={async () => {
-                          const ok = await cloneProject(item.id);
+                          const ok = await handleClone(item.id);
                           if (ok) {
                             onClose();
                           }

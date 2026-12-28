@@ -93,12 +93,23 @@ authRoutes.get('/callback', async (c) => {
 });
 
 authRoutes.get('/me', async (c) => {
-  const session = await getValidSession(c);
-  if (!session) {
+  const result = await getValidSession(c);
+  if (!result.ok) {
+    if (result.reason === 'transient_error') {
+      return c.json(
+        {
+          error: 'AUTH_REFRESH_UNAVAILABLE',
+          message:
+            'Google 認証サーバーへの接続に失敗しました。しばらくしてから再度お試しください。',
+        },
+        503,
+      );
+    }
     const body: AuthStatus = { authenticated: false };
     return c.json(body);
   }
 
+  const { session } = result;
   const body: AuthStatus = {
     authenticated: true,
     email: session.email,

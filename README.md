@@ -11,11 +11,12 @@
 ## セットアップ
 
 ### 1. Google Cloud OAuth クライアント作成
-1. Google Cloud Console で OAuth 2.0 クライアント ID（ウェブアプリケーション）を作成。
-2. 承認済みのリダイレクト URI に以下を登録:
+1. Google Cloud Console の「APIとサービス」→「ライブラリ」で **Apps Script API** と **Google Drive API** を有効化する。
+2. OAuth 同意画面を設定する（公開ステータスが「テスト」の場合は、利用する Google アカウントを **テストユーザー** に追加する）。
+3. OAuth 2.0 クライアント ID（ウェブアプリケーション）を作成し、承認済みのリダイレクト URI に以下を登録する:
    - ローカル開発: `http://localhost:5173/api/auth/callback`（または `cf dev` のポート）
    - 本番: `https://<your-domain>/api/auth/callback`
-3. Google アカウント設定（https://script.google.com/home/usersettings）で **Google Apps Script API** をオンにする。
+4. Google アカウント設定（https://script.google.com/home/usersettings）で **Google Apps Script API** をオンにする。
 
 ### 2. ローカル開発
 ```bash
@@ -33,4 +34,4 @@ Cloudflare ダッシュボード（または `cf` CLI）で以下の Secret を�
 - `GOOGLE_CLIENT_SECRET`
 - `SESSION_SECRET`
 
-設計詳細は [docs/design.md](./docs/design.md) を参照してください。
+設計詳細は [.docs/code-design.md](./.docs/code-design.md) を参照してください。

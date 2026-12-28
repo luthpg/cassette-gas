@@ -1,0 +1,286 @@
+import {
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  ChevronDown,
+  Code2,
+  ExternalLink,
+  FileCode2,
+  FolderKanban,
+  LogIn,
+  LogOut,
+  X,
+} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { AccessoryBar } from './components/editor/AccessoryBar.tsx';
+import {
+  CodeEditor,
+  type CodeEditorHandle,
+} from './components/editor/CodeEditor.tsx';
+import { FileSheet } from './components/sheets/FileSheet.tsx';
+import { ProjectSheet } from './components/sheets/ProjectSheet.tsx';
+import {
+  getFileDisplayName,
+  getFileKey,
+  isProjectDirty,
+} from './lib/snapshot.ts';
+import { useAppStore } from './store/useAppStore.ts';
+
+export function App() {
+  const {
+    auth,
+    authLoading,
+    projects,
+    activeScriptId,
+    activeFileKey,
+    syncing,
+    toast,
+    init,
+    logout,
+    pullActiveProject,
+    pushActiveProject,
+    updateFileSource,
+    clearToast,
+  } = useAppStore();
+
+  const editorRef = useRef<CodeEditorHandle | null>(null);
+  const [projectSheetOpen, setProjectSheetOpen] = useState(false);
+  const [fileSheetOpen, setFileSheetOpen] = useState(false);
+
+  useEffect(() => {
+    void init();
+  }, [init]);
+
+  const activeProject =
+    projects.find((p) => p.scriptId === activeScriptId) ?? null;
+  const activeFile =
+    activeProject?.files.find((f) => getFileKey(f) === activeFileKey) ?? null;
+  const dirty = activeProject ? isProjectDirty(activeProject) : false;
+
+  return (
+    <div className="flex h-[100dvh] flex-col overflow-hidden bg-slate-950 text-slate-100">
+      <header className="flex shrink-0 items-center justify-between border-b border-slate-800 bg-slate-900/90 px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2">
+        <button
+          type="button"
+          onClick={() => setProjectSheetOpen(true)}
+          className="flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-left active:bg-slate-800"
+        >
+          <Code2 className="h-4 w-4 shrink-0 text-sky-400" />
+          <span className="truncate text-sm font-semibold">
+            {activeProject ? activeProject.title : 'cassette-gas'}
+          </span>
+          {dirty && (
+            <span
+              className="h-2 w-2 shrink-0 rounded-full bg-amber-400"
+              title="未 Push の変更があります"
+            />
+          )}
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+        </button>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {activeProject && (
+            <a
+              href={`https://script.google.com/home/projects/${encodeURIComponent(activeProject.scriptId)}/edit`}
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-lg p-1.5 text-slate-400 active:bg-slate-800"
+              aria-label="公式 GAS エディタで開く"
+            >
+              <ExternalLink className="h-4 w-4" />
+            </a>
+          )}
+
+          {authLoading ? null : auth.authenticated ? (
+            <button
+              type="button"
+              onClick={() => {
+                if (
+                  window.confirm(
+                    `${auth.email ?? 'Google アカウント'} からログアウトしますか？`,
+                  )
+                ) {
+                  void logout();
+                }
+              }}
+              className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-200 active:bg-slate-700"
+            >
+              <LogOut className="h-3.5 w-3.5 text-slate-400" />
+              <span className="max-w-[110px] truncate">
+                {auth.email ?? '連携中'}
+              </span>
+            </button>
+          ) : (
+            <a
+              href="/api/auth/login"
+              className="flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1 text-xs font-semibold text-white active:bg-sky-500"
+            >
+              <LogIn className="h-3.5 w-3.5" />
+              <span>ログイン</span>
+            </a>
+          )}
+        </div>
+      </header>
+
+      {activeFile && (
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-800/80 bg-slate-950 px-3 py-1.5 text-xs">
+          <button
+            type="button"
+            onClick={() => setFileSheetOpen(true)}
+            className="flex items-center gap-1.5 font-mono text-slate-300"
+          >
+            <FileCode2 className="h-3.5 w-3.5 text-sky-400" />
+            <span>{getFileDisplayName(activeFile)}</span>
+          </button>
+          <span className="text-[11px] text-slate-500">
+            {dirty ? '未Pushあり' : '同期済み'}
+          </span>
+        </div>
+      )}
+
+      {toast && (
+        <div
+          className={`flex shrink-0 items-center justify-between gap-2 px-3 py-2 text-xs ${
+            toast.type === 'error'
+              ? 'bg-rose-950/90 text-rose-200'
+              : 'bg-sky-950/90 text-sky-200'
+          }`}
+        >
+          <div className="min-w-0 flex-1">
+            <span>{toast.message}</span>
+            {toast.actionUrl && (
+              <a
+                href={toast.actionUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="ml-2 underline"
+              >
+                設定ページを開く
+              </a>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={clearToast}
+            className="shrink-0 p-0.5"
+            aria-label="通知を閉じる"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      <main className="relative min-h-0 flex-1 overflow-hidden">
+        {activeProject && activeFile ? (
+          <CodeEditor
+            ref={editorRef}
+            value={activeFile.source}
+            fileType={activeFile.type}
+            fileKey={`${activeProject.scriptId}:${getFileKey(activeFile)}`}
+            onChange={(next) => {
+              void updateFileSource(getFileKey(activeFile), next);
+            }}
+          />
+        ) : (
+          <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
+            <Code2 className="h-10 w-10 text-sky-400" />
+            <div className="space-y-1">
+              <h1 className="text-lg font-bold">cassette-gas</h1>
+              <p className="text-sm text-slate-400">
+                モバイル向けに軽量化した Google Apps Script エディタ
+              </p>
+            </div>
+            {!auth.authenticated ? (
+              <a
+                href="/api/auth/login"
+                className="flex items-center gap-2 rounded-xl bg-sky-600 px-5 py-3 text-sm font-semibold text-white active:bg-sky-500"
+              >
+                <LogIn className="h-4 w-4" />
+                <span>Google アカウントでログイン</span>
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setProjectSheetOpen(true)}
+                className="flex items-center gap-2 rounded-xl bg-sky-600 px-5 py-3 text-sm font-semibold text-white active:bg-sky-500"
+              >
+                <FolderKanban className="h-4 w-4" />
+                <span>プロジェクトを Clone / 作成</span>
+              </button>
+            )}
+          </div>
+        )}
+      </main>
+
+      {activeFile && <AccessoryBar editorRef={editorRef} />}
+
+      <nav className="grid shrink-0 grid-cols-4 border-t border-slate-800 bg-slate-900 pb-[env(safe-area-inset-bottom)] text-[11px] font-medium">
+        <button
+          type="button"
+          disabled={!activeProject}
+          onClick={() => setFileSheetOpen(true)}
+          className="flex flex-col items-center gap-1 py-2 text-slate-300 active:bg-slate-800 disabled:opacity-35"
+        >
+          <FileCode2 className="h-4 w-4" />
+          <span>ファイル</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={!activeProject || !auth.authenticated || syncing}
+          onClick={() => {
+            if (
+              dirty &&
+              !window.confirm(
+                '未 Push のローカル変更があります。リモートの内容で上書きしますか？',
+              )
+            ) {
+              return;
+            }
+            void pullActiveProject();
+          }}
+          className="flex flex-col items-center gap-1 py-2 text-slate-300 active:bg-slate-800 disabled:opacity-35"
+        >
+          <ArrowDownToLine className="h-4 w-4" />
+          <span>Pull</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={!activeProject || !auth.authenticated || syncing}
+          onClick={() => {
+            if (
+              !window.confirm(
+                `「${activeProject?.title}」の全ファイルを GAS へ Push しますか？`,
+              )
+            ) {
+              return;
+            }
+            void pushActiveProject();
+          }}
+          className="relative flex flex-col items-center gap-1 py-2 text-slate-300 active:bg-slate-800 disabled:opacity-35"
+        >
+          <ArrowUpFromLine className="h-4 w-4" />
+          <span>Push</span>
+          {dirty && (
+            <span className="absolute top-1.5 right-6 h-2 w-2 rounded-full bg-amber-400" />
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setProjectSheetOpen(true)}
+          className="flex flex-col items-center gap-1 py-2 text-slate-300 active:bg-slate-800"
+        >
+          <FolderKanban className="h-4 w-4" />
+          <span>プロジェクト</span>
+        </button>
+      </nav>
+
+      <ProjectSheet
+        open={projectSheetOpen}
+        onClose={() => setProjectSheetOpen(false)}
+      />
+      <FileSheet open={fileSheetOpen} onClose={() => setFileSheetOpen(false)} />
+    </div>
+  );
+}

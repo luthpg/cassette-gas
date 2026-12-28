@@ -173,10 +173,10 @@ export function App() {
       <main className="relative min-h-0 flex-1 overflow-hidden">
         {activeProject && activeFile ? (
           <CodeEditor
+            key={`${activeProject.scriptId}:${getFileKey(activeFile)}`}
             ref={editorRef}
             value={activeFile.source}
             fileType={activeFile.type}
-            fileKey={`${activeProject.scriptId}:${getFileKey(activeFile)}`}
             onChange={(next) => {
               void updateFileSource(getFileKey(activeFile), next);
             }}

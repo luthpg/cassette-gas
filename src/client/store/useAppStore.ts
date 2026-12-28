@@ -124,6 +124,10 @@ function isUnauthorizedError(err: unknown): boolean {
   return err instanceof ApiError && err.status === 401;
 }
 
+function isTransientServerError(err: unknown): boolean {
+  return err instanceof ApiError && err.status >= 500;
+}
+
 function toSafeFunctionName(raw: string): string {
   const sanitized = raw.replace(/[^a-zA-Z0-9_$]/g, '_');
   if (
@@ -157,9 +161,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   toast: null,
 
   init: async () => {
+    let transientAuthMessage: string | null = null;
     const [projects, auth] = await Promise.all([
       getAllProjects(),
-      getAuthMe().catch(() => ({ authenticated: false }) as AuthStatus),
+      getAuthMe().catch((err: unknown) => {
+        if (isTransientServerError(err)) {
+          transientAuthMessage = formatError(err).message;
+        }
+        return { authenticated: false } as AuthStatus;
+      }),
     ]);
 
     const firstProject = projects[0] ?? null;
@@ -169,6 +179,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       window.history.replaceState({}, '', window.location.pathname);
     }
 
+    const toast = authError
+      ? {
+          type: 'error' as const,
+          message: `ログインに失敗しました (${authError})`,
+        }
+      : transientAuthMessage
+        ? {
+            type: 'error' as const,
+            message: `${transientAuthMessage}（再読み込みで再確認できます）`,
+          }
+        : null;
+
     set({
       projects,
       auth,
@@ -177,9 +199,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeFileKey: firstProject
         ? pickInitialFileKey(firstProject.files)
         : null,
-      toast: authError
-        ? { type: 'error', message: `ログインに失敗しました (${authError})` }
-        : null,
+      toast,
     });
   },
 
@@ -188,7 +208,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const auth = await getAuthMe();
       set({ auth, authLoading: false });
-    } catch {
+    } catch (err) {
+      if (isTransientServerError(err)) {
+        const { message, actionUrl } = formatError(err);
+        set({
+          authLoading: false,
+          toast: { type: 'error', message, actionUrl },
+        });
+        return;
+      }
       set({ auth: { authenticated: false }, authLoading: false });
     }
   },
@@ -455,8 +483,20 @@ export const useAppStore = create<AppState>((set, get) => ({
       }));
       const nextRemoteSnapshot = buildRemoteSnapshot(remoteFiles);
 
-      const latestProject =
-        get().projects.find((p) => p.scriptId === targetScriptId) ?? current;
+      const latestProject = get().projects.find(
+        (p) => p.scriptId === targetScriptId,
+      );
+      if (!latestProject) {
+        set({
+          syncing: false,
+          toast: {
+            type: 'info',
+            message:
+              'GAS へ push しました（ローカル削除済みのため再保存をスキップしました）。',
+          },
+        });
+        return true;
+      }
 
       const updated: LocalProject = {
         ...latestProject,

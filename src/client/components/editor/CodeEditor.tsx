@@ -38,7 +38,6 @@ export interface CodeEditorHandle {
 interface CodeEditorProps {
   value: string;
   fileType: GasFileType;
-  fileKey: string;
   onChange: (nextValue: string) => void;
 }
 
@@ -81,6 +80,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
     const hostRef = useRef<HTMLDivElement | null>(null);
     const viewRef = useRef<EditorView | null>(null);
     const langCompartmentRef = useRef(new Compartment());
+    const initialValueRef = useRef(value);
+    const initialFileTypeRef = useRef(fileType);
     const onChangeRef = useRef(onChange);
     onChangeRef.current = onChange;
 
@@ -141,7 +142,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       }
 
       const state = EditorState.create({
-        doc: value,
+        doc: initialValueRef.current,
         extensions: [
           lineNumbers(),
           highlightActiveLineGutter(),
@@ -153,7 +154,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
           oneDark,
           mobileTheme,
           EditorView.lineWrapping,
-          langCompartmentRef.current.of(getLanguageExtension(fileType)),
+          langCompartmentRef.current.of(
+            getLanguageExtension(initialFileTypeRef.current),
+          ),
           keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {
@@ -173,9 +176,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         view.destroy();
         viewRef.current = null;
       };
-      // Recreate cleanly only when switching files so undo history stays per-file.
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [value, fileType]);
+    }, []);
 
     useEffect(() => {
       const view = viewRef.current;

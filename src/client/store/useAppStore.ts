@@ -161,9 +161,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   toast: null,
 
   init: async () => {
+    let storageErrorMessage: string | null = null;
     let transientAuthMessage: string | null = null;
     const [projects, auth] = await Promise.all([
-      getAllProjects(),
+      getAllProjects().catch((err: unknown) => {
+        storageErrorMessage = `ローカルデータの読み込みに失敗しました (${formatError(err).message})`;
+        return [] as LocalProject[];
+      }),
       getAuthMe().catch((err: unknown) => {
         if (isTransientServerError(err)) {
           transientAuthMessage = formatError(err).message;
@@ -189,7 +193,12 @@ export const useAppStore = create<AppState>((set, get) => ({
             type: 'error' as const,
             message: `${transientAuthMessage}（再読み込みで再確認できます）`,
           }
-        : null;
+        : storageErrorMessage
+          ? {
+              type: 'error' as const,
+              message: storageErrorMessage,
+            }
+          : null;
 
     set({
       projects,

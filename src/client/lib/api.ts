@@ -37,20 +37,39 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   });
 
   const text = await res.text();
-  const data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  let parsed: unknown = {};
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      if (res.ok) {
+        throw new ApiError(
+          `サーバーから不正な応答が返されました (${res.status})`,
+          res.status,
+          'INVALID_JSON',
+        );
+      }
+    }
+  }
 
   if (!res.ok) {
+    const errorData =
+      parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {};
     throw new ApiError(
-      typeof data.message === 'string'
-        ? data.message
+      typeof errorData.message === 'string'
+        ? errorData.message
         : `リクエストに失敗しました (${res.status})`,
       res.status,
-      typeof data.error === 'string' ? data.error : 'HTTP_ERROR',
-      typeof data.settingsUrl === 'string' ? data.settingsUrl : undefined,
+      typeof errorData.error === 'string' ? errorData.error : 'HTTP_ERROR',
+      typeof errorData.settingsUrl === 'string'
+        ? errorData.settingsUrl
+        : undefined,
     );
   }
 
-  return data as T;
+  return parsed as T;
 }
 
 export function getAuthMe(): Promise<AuthStatus> {

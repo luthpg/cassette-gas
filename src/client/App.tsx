@@ -8,6 +8,8 @@ import {
   FolderKanban,
   LogIn,
   LogOut,
+  Rocket,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -16,6 +18,8 @@ import {
   CodeEditor,
   type CodeEditorHandle,
 } from './components/editor/CodeEditor.tsx';
+import { ManifestForm } from './components/editor/ManifestForm.tsx';
+import { DeploySheet } from './components/sheets/DeploySheet.tsx';
 import { FileSheet } from './components/sheets/FileSheet.tsx';
 import { ProjectSheet } from './components/sheets/ProjectSheet.tsx';
 import {
@@ -45,6 +49,10 @@ export function App() {
   const editorRef = useRef<CodeEditorHandle | null>(null);
   const [projectSheetOpen, setProjectSheetOpen] = useState(false);
   const [fileSheetOpen, setFileSheetOpen] = useState(false);
+  const [deploySheetOpen, setDeploySheetOpen] = useState(false);
+  const [manifestViewMode, setManifestViewMode] = useState<'form' | 'raw'>(
+    'form',
+  );
 
   useEffect(() => {
     void init();
@@ -55,6 +63,9 @@ export function App() {
   const activeFile =
     activeProject?.files.find((f) => getFileKey(f) === activeFileKey) ?? null;
   const dirty = activeProject ? isProjectDirty(activeProject) : false;
+  const isManifestFile =
+    activeFile?.type === 'JSON' && activeFile.name === 'appsscript';
+  const showManifestForm = isManifestFile && manifestViewMode === 'form';
 
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-slate-950 text-slate-100">
@@ -131,9 +142,39 @@ export function App() {
             <FileCode2 className="h-3.5 w-3.5 text-sky-400" />
             <span>{getFileDisplayName(activeFile)}</span>
           </button>
-          <span className="text-[11px] text-slate-500">
-            {dirty ? '未Pushあり' : '同期済み'}
-          </span>
+          <div className="flex items-center gap-2">
+            {isManifestFile && (
+              <div className="flex items-center rounded-lg border border-slate-800 bg-slate-900 p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setManifestViewMode('form')}
+                  className={`flex items-center gap-1 rounded-md px-2 py-0.5 ${
+                    manifestViewMode === 'form'
+                      ? 'bg-sky-600 text-white'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3 w-3" />
+                  <span>フォーム</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setManifestViewMode('raw')}
+                  className={`flex items-center gap-1 rounded-md px-2 py-0.5 ${
+                    manifestViewMode === 'raw'
+                      ? 'bg-sky-600 text-white'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  <Code2 className="h-3 w-3" />
+                  <span>Raw JSON</span>
+                </button>
+              </div>
+            )}
+            <span className="text-[11px] text-slate-500">
+              {dirty ? '未Pushあり' : '同期済み'}
+            </span>
+          </div>
         </div>
       )}
 
@@ -172,15 +213,26 @@ export function App() {
 
       <main className="relative min-h-0 flex-1 overflow-hidden">
         {activeProject && activeFile ? (
-          <CodeEditor
-            key={`${activeProject.scriptId}:${getFileKey(activeFile)}`}
-            ref={editorRef}
-            value={activeFile.source}
-            fileType={activeFile.type}
-            onChange={(next) => {
-              void updateFileSource(getFileKey(activeFile), next);
-            }}
-          />
+          showManifestForm ? (
+            <ManifestForm
+              key={activeProject.scriptId}
+              source={activeFile.source}
+              onChange={(next) => {
+                void updateFileSource(getFileKey(activeFile), next);
+              }}
+              onSwitchToRaw={() => setManifestViewMode('raw')}
+            />
+          ) : (
+            <CodeEditor
+              key={`${activeProject.scriptId}:${getFileKey(activeFile)}`}
+              ref={editorRef}
+              value={activeFile.source}
+              fileType={activeFile.type}
+              onChange={(next) => {
+                void updateFileSource(getFileKey(activeFile), next);
+              }}
+            />
+          )
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
             <Code2 className="h-10 w-10 text-sky-400" />
@@ -212,9 +264,11 @@ export function App() {
         )}
       </main>
 
-      {activeFile && <AccessoryBar editorRef={editorRef} />}
+      {activeFile && !showManifestForm && (
+        <AccessoryBar editorRef={editorRef} />
+      )}
 
-      <nav className="grid shrink-0 grid-cols-4 border-t border-slate-800 bg-slate-900 pb-[env(safe-area-inset-bottom)] text-[11px] font-medium">
+      <nav className="grid shrink-0 grid-cols-5 border-t border-slate-800 bg-slate-900 pb-[env(safe-area-inset-bottom)] text-[11px] font-medium">
         <button
           type="button"
           disabled={!activeProject}
@@ -269,6 +323,16 @@ export function App() {
 
         <button
           type="button"
+          disabled={!activeProject}
+          onClick={() => setDeploySheetOpen(true)}
+          className="flex flex-col items-center gap-1 py-2 text-slate-300 active:bg-slate-800 disabled:opacity-35"
+        >
+          <Rocket className="h-4 w-4" />
+          <span>デプロイ</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setProjectSheetOpen(true)}
           className="flex flex-col items-center gap-1 py-2 text-slate-300 active:bg-slate-800"
         >
@@ -282,6 +346,10 @@ export function App() {
         onClose={() => setProjectSheetOpen(false)}
       />
       <FileSheet open={fileSheetOpen} onClose={() => setFileSheetOpen(false)} />
+      <DeploySheet
+        open={deploySheetOpen}
+        onClose={() => setDeploySheetOpen(false)}
+      />
     </div>
   );
 }

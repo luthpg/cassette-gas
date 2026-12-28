@@ -174,9 +174,7 @@ export function FileSheet({ open, onClose }: FileSheetProps) {
           <select
             value={newType}
             disabled={pending}
-            onChange={(e) =>
-              setNewType(e.target.value as 'SERVER_JS' | 'HTML')
-            }
+            onChange={(e) => setNewType(e.target.value as 'SERVER_JS' | 'HTML')}
             className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-2 text-base text-slate-200 disabled:opacity-40"
           >
             <option value="SERVER_JS">.gs</option>

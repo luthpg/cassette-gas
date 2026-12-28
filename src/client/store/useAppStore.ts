@@ -664,9 +664,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({
         projects,
         activeScriptId: nextActive?.scriptId ?? null,
-        activeFileKey: nextActive
-          ? pickInitialFileKey(nextActive.files)
-          : null,
+        activeFileKey: nextActive ? pickInitialFileKey(nextActive.files) : null,
         toast: {
           type: 'info',
           message: 'ローカルからプロジェクトを削除しました。',

@@ -24,12 +24,7 @@ import {
   keymap,
   lineNumbers,
 } from '@codemirror/view';
-import {
-  forwardRef,
-  useEffect,
-  useImperativeHandle,
-  useRef,
-} from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import type { GasFileType } from '../../../shared/types.ts';
 
 export interface CodeEditorHandle {
@@ -82,7 +77,7 @@ const mobileTheme = EditorView.theme({
 });
 
 export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
-  function CodeEditor({ value, fileType, fileKey, onChange }, ref) {
+  function CodeEditor({ value, fileType, onChange }, ref) {
     const hostRef = useRef<HTMLDivElement | null>(null);
     const viewRef = useRef<EditorView | null>(null);
     const langCompartmentRef = useRef(new Compartment());
@@ -180,7 +175,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       };
       // Recreate cleanly only when switching files so undo history stays per-file.
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [fileKey]);
+    }, [value, fileType]);
 
     useEffect(() => {
       const view = viewRef.current;

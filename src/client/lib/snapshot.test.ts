@@ -10,8 +10,16 @@ import {
 
 describe('snapshot helpers', () => {
   const baseFiles = [
-    { name: 'Code', type: 'SERVER_JS' as const, source: 'function myFunc() {}' },
-    { name: 'appsscript', type: 'JSON' as const, source: '{"timeZone":"Asia/Tokyo"}' },
+    {
+      name: 'Code',
+      type: 'SERVER_JS' as const,
+      source: 'function myFunc() {}',
+    },
+    {
+      name: 'appsscript',
+      type: 'JSON' as const,
+      source: '{"timeZone":"Asia/Tokyo"}',
+    },
   ];
 
   const baseProject: LocalProject = {
@@ -42,10 +50,15 @@ describe('snapshot helpers', () => {
   it('detects added or deleted files as dirty', () => {
     const addedProject: LocalProject = {
       ...baseProject,
-      files: [...baseFiles, { name: 'index', type: 'HTML', source: '<h1>Hi</h1>' }],
+      files: [
+        ...baseFiles,
+        { name: 'index', type: 'HTML', source: '<h1>Hi</h1>' },
+      ],
     };
     expect(isProjectDirty(addedProject)).toBe(true);
-    expect(getFileDisplayName({ name: 'index', type: 'HTML' })).toBe('index.html');
+    expect(getFileDisplayName({ name: 'index', type: 'HTML' })).toBe(
+      'index.html',
+    );
   });
 
   it('extracts @HEAD deployment separately from versioned deployments', () => {
@@ -56,7 +69,9 @@ describe('snapshot helpers', () => {
         entryPoints: [
           {
             entryPointType: 'WEB_APP',
-            webApp: { url: 'https://script.google.com/macros/s/AKfycbHEAD/dev' },
+            webApp: {
+              url: 'https://script.google.com/macros/s/AKfycbHEAD/dev',
+            },
           },
         ],
       },

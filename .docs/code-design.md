@@ -5,6 +5,7 @@
 スマートフォン（特に iOS Safari / PWA）から快適に Google Apps Script（GAS）プロジェクトを作成・編集・同期・デプロイできる軽量 Web アプリケーションの設計仕様。
 
 ### 設計方針・制約
+
 - **プラットフォーム**: ネイティブアプリではなく Web アプリ（PWA 対応）として構築する。
 - **対象言語**: 素の JavaScript（`.gs`）、HTML（`.html`）、マニフェスト（`appsscript.json`）のみを対象とし、TypeScript の記述・トランスパイル機能は持たない。
 - **超軽量設計**: ブラウザ内 Node ランタイム（WebContainer 等）・ターミナル・Git クライアント・サーバー側 DB を排除し、起動速度と iOS Safari でのメモリ安定性を最優先する。
@@ -22,11 +23,13 @@
 フロントエンド（静的アセット）と認証・API プロキシ用 BFF（Hono）を **単一の Cloudflare Workers**（Workers Static Assets）にまとめる。同一オリジン配信とすることで CORS 設定を不要にし、Cookie ベースの認証を簡潔に保つ。
 
 ### ステートレス BFF（DBレス構成）
+
 OAuth の Access Token / Refresh Token は Cloudflare Workers のシークレット鍵を用いて **AES-GCM で暗号化し、`HttpOnly; Secure; SameSite=Lax` Cookie に格納**する。D1 や KV などの永続ストアを持たない構成とする。
 
 ## 3. 認証・セッション設計
 
 ### OAuth 2.0 フローとスコープ
+
 - **方式**: Authorization Code Flow + PKCE（`access_type=offline`, `prompt=consent`）
 - **必要スコープ**:
   - `openid`, `email`（ログイン中アカウント表示用）
@@ -36,13 +39,13 @@ OAuth の Access Token / Refresh Token は Cloudflare Workers のシークレッ
 
 ### BFF エンドポイント
 
-| Method | Path | 役割 |
-| :--- | :--- | :--- |
-| `GET` | `/api/auth/login` | PKCE (`code_verifier`, `state`) を生成して一時 Cookie に保存し、Google OAuth 画面へリダイレクト |
-| `GET` | `/api/auth/callback` | 認可コードをトークンへ交換し、暗号化セッション Cookie を発行してトップへリダイレクト |
-| `GET` | `/api/auth/me` | ログイン状態・トークン有効期限・ユーザー表示情報を返却（生トークンは返却しない） |
-| `POST` | `/api/auth/logout` | セッション Cookie を破棄 |
-| `ALL` | `/api/gas/*` | セッション Cookie を復号し、Access Token 期限切れ時は Refresh Token で自動更新・Cookie 再発行した上で Google API へプロキシ |
+| Method | Path                 | 役割                                                                                                                        |
+| :----- | :------------------- | :-------------------------------------------------------------------------------------------------------------------------- |
+| `GET`  | `/api/auth/login`    | PKCE (`code_verifier`, `state`) を生成して一時 Cookie に保存し、Google OAuth 画面へリダイレクト                             |
+| `GET`  | `/api/auth/callback` | 認可コードをトークンへ交換し、暗号化セッション Cookie を発行してトップへリダイレクト                                        |
+| `GET`  | `/api/auth/me`       | ログイン状態・トークン有効期限・ユーザー表示情報を返却（生トークンは返却しない）                                            |
+| `POST` | `/api/auth/logout`   | セッション Cookie を破棄                                                                                                    |
+| `ALL`  | `/api/gas/*`         | セッション Cookie を復号し、Access Token 期限切れ時は Refresh Token で自動更新・Cookie 再発行した上で Google API へプロキシ |
 
 ## 4. `clasp` 相当機能と `@HEAD` デプロイメント管理
 

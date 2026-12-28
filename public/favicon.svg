@@ -1,4 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>favicon</title>
   <rect width="512" height="512" rx="96" fill="#0f172a" />
   <!-- Nozzle -->
   <path d="M248 52 L264 52 L268 82 L244 82 Z" fill="#ffffff" />

@@ -37,10 +37,7 @@ export function AccessoryBar({ editorRef }: AccessoryBarProps) {
     }
 
     const update = () => {
-      const offset = Math.max(
-        0,
-        window.innerHeight - vv.height - vv.offsetTop,
-      );
+      const offset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
       setKeyboardOffset(offset > 60 ? offset : 0);
     };
 
@@ -59,7 +56,13 @@ export function AccessoryBar({ editorRef }: AccessoryBarProps) {
     <div
       style={
         isFloating
-          ? { position: 'fixed', left: 0, right: 0, bottom: `${keyboardOffset}px`, zIndex: 40 }
+          ? {
+              position: 'fixed',
+              left: 0,
+              right: 0,
+              bottom: `${keyboardOffset}px`,
+              zIndex: 40,
+            }
           : undefined
       }
       className="flex items-center gap-1.5 overflow-x-auto border-t border-slate-800 bg-slate-900/95 px-2 py-1.5 backdrop-blur no-scrollbar"

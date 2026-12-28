@@ -141,7 +141,8 @@ export function ProjectSheet({ open, onClose }: ProjectSheetProps) {
             <div className="space-y-2">
               {projects.length === 0 ? (
                 <p className="py-6 text-center text-sm text-slate-400">
-                  ローカルにプロジェクトがありません。Clone または新規作成から開始してください。
+                  ローカルにプロジェクトがありません。Clone
+                  または新規作成から開始してください。
                 </p>
               ) : (
                 projects.map((p) => {

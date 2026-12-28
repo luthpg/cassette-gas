@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>favicon</title>
+  <rect width="512" height="512" rx="96" fill="#0f172a" />
+  <!-- Nozzle -->
+  <path d="M248 52 L264 52 L268 82 L244 82 Z" fill="#ffffff" />
+  <!-- Orange cap -->
+  <path d="M220 82 Q256 72 292 82 L296 114 L216 114 Z" fill="#f97316" />
+  <!-- Tapered shoulder -->
+  <path d="M186 164 C194 126 220 116 256 116 C292 116 318 126 326 164 Z" fill="#ffffff" />
+  <!-- CB notched collar ring -->
+  <rect x="198" y="106" width="116" height="18" rx="9" fill="#ffffff" stroke="#0f172a" stroke-width="6" />
+  <rect x="244" y="108" width="24" height="20" fill="#0f172a" />
+  <!-- Top rim -->
+  <rect x="166" y="154" width="180" height="20" rx="10" fill="#ffffff" stroke="#0f172a" stroke-width="6" />
+  <!-- Cylinder body -->
+  <rect x="176" y="172" width="160" height="270" fill="#ffffff" />
+  <!-- Sky blue label band -->
+  <rect x="176" y="208" width="160" height="110" fill="#38bdf8" />
+  <!-- Code brackets <> -->
+  <path
+    d="M242 236 L212 263 L242 290 M270 236 L300 263 L270 290"
+    fill="none"
+    stroke="#ffffff"
+    stroke-width="18"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Bottom rim -->
+  <rect x="168" y="434" width="176" height="22" rx="11" fill="#ffffff" stroke="#0f172a" stroke-width="6" />
+</svg>

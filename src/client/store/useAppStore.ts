@@ -566,26 +566,42 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       const validDefaultId =
         latestProject.defaultDeploymentId &&
-        parsed.deployments.some(
-          (d) =>
-            d.deploymentId === latestProject.defaultDeploymentId &&
-            d.versionNumber !== undefined,
-        )
+        (Boolean(deploymentsRes.nextPageToken) ||
+          parsed.deployments.some(
+            (d) =>
+              d.deploymentId === latestProject.defaultDeploymentId &&
+              d.versionNumber !== undefined,
+          ))
           ? latestProject.defaultDeploymentId
           : undefined;
 
-      const updated: LocalProject = {
-        ...latestProject,
+      const deployPatch = {
         ...parsed,
         defaultDeploymentId: validDefaultId,
       };
-      await putProject(updated);
       set((state) => ({
         projects: state.projects.map((p) =>
-          p.scriptId === targetScriptId ? updated : p,
+          p.scriptId === targetScriptId ? { ...p, ...deployPatch } : p,
         ),
         syncing: false,
       }));
+      const persistedTarget = get().projects.find(
+        (p) => p.scriptId === targetScriptId,
+      );
+      if (persistedTarget) {
+        try {
+          await putProject(persistedTarget);
+        } catch (persistErr) {
+          const { message, actionUrl } = formatError(persistErr);
+          set({
+            toast: {
+              type: 'error',
+              message: `デプロイ一覧は更新しましたが、ローカル保存に失敗しました: ${message}`,
+              actionUrl,
+            },
+          });
+        }
+      }
       return true;
     } catch (err) {
       const { message, actionUrl } = formatError(err);
@@ -620,17 +636,20 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     }
 
-    const updated: LocalProject = {
-      ...current,
-      defaultDeploymentId: deploymentId,
-    };
+    const targetScriptId = current.scriptId;
+    set((state) => ({
+      projects: state.projects.map((p) =>
+        p.scriptId === targetScriptId
+          ? { ...p, defaultDeploymentId: deploymentId }
+          : p,
+      ),
+    }));
+    const latest = get().projects.find((p) => p.scriptId === targetScriptId);
+    if (!latest) {
+      return;
+    }
     try {
-      await putProject(updated);
-      set((state) => ({
-        projects: state.projects.map((p) =>
-          p.scriptId === updated.scriptId ? updated : p,
-        ),
-      }));
+      await putProject(latest);
     } catch (err) {
       const { message, actionUrl } = formatError(err);
       set({
@@ -652,9 +671,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const targetScriptId = current.scriptId;
     const description = rawDescription.trim();
+    let createdVersionNumber: number | null = null;
     set({ syncing: true, toast: null });
     try {
       const version = await createGasVersion(targetScriptId, description);
+      createdVersionNumber = version.versionNumber;
       const createdRaw = await createGasDeployment(targetScriptId, {
         versionNumber: version.versionNumber,
         description,
@@ -682,34 +703,58 @@ export const useAppStore = create<AppState>((set, get) => ({
         return parsedCreated ?? null;
       }
 
-      const updated: LocalProject = {
-        ...latestProject,
-        ...(parsedList ?? {
-          deployments: parsedCreated
-            ? [...latestProject.deployments, parsedCreated]
-            : latestProject.deployments,
-        }),
-        defaultDeploymentId:
-          parsedCreated?.deploymentId ?? latestProject.defaultDeploymentId,
-      };
-      await putProject(updated);
+      const nextDefaultId =
+        parsedCreated?.deploymentId ?? latestProject.defaultDeploymentId;
       set((state) => ({
-        projects: state.projects.map((p) =>
-          p.scriptId === targetScriptId ? updated : p,
-        ),
+        projects: state.projects.map((p) => {
+          if (p.scriptId !== targetScriptId) {
+            return p;
+          }
+          return {
+            ...p,
+            ...(parsedList ?? {
+              deployments: parsedCreated
+                ? [...p.deployments, parsedCreated]
+                : p.deployments,
+            }),
+            defaultDeploymentId: nextDefaultId,
+          };
+        }),
         syncing: false,
         toast: {
           type: 'info',
           message: `v${version.versionNumber} で新規デプロイを作成しました。`,
         },
       }));
+
+      const persistedTarget = get().projects.find(
+        (p) => p.scriptId === targetScriptId,
+      );
+      if (persistedTarget) {
+        try {
+          await putProject(persistedTarget);
+        } catch (persistErr) {
+          const { message, actionUrl } = formatError(persistErr);
+          set({
+            toast: {
+              type: 'error',
+              message: `v${version.versionNumber} で新規デプロイを作成しましたが、ローカル保存に失敗しました: ${message}`,
+              actionUrl,
+            },
+          });
+        }
+      }
       return parsedCreated ?? null;
     } catch (err) {
       const { message, actionUrl } = formatError(err);
+      const fullMessage =
+        createdVersionNumber !== null
+          ? `バージョン v${createdVersionNumber} は作成済みですが、新規デプロイの作成に失敗しました: ${message}`
+          : message;
       set((state) => ({
         auth: isUnauthorizedError(err) ? { authenticated: false } : state.auth,
         syncing: false,
-        toast: { type: 'error', message, actionUrl },
+        toast: { type: 'error', message: fullMessage, actionUrl },
       }));
       return null;
     }
@@ -740,9 +785,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const targetScriptId = current.scriptId;
     const description = rawDescription.trim();
+    let createdVersionNumber: number | null = null;
     set({ syncing: true, toast: null });
     try {
       const version = await createGasVersion(targetScriptId, description);
+      createdVersionNumber = version.versionNumber;
       const updatedRaw = await updateGasDeployment(
         targetScriptId,
         deploymentId,
@@ -774,35 +821,58 @@ export const useAppStore = create<AppState>((set, get) => ({
         return parsedUpdated ?? null;
       }
 
-      const updated: LocalProject = {
-        ...latestProject,
-        ...(parsedList ?? {
-          deployments: parsedUpdated
-            ? latestProject.deployments.map((d) =>
-                d.deploymentId === deploymentId ? parsedUpdated : d,
-              )
-            : latestProject.deployments,
-        }),
-        defaultDeploymentId: deploymentId,
-      };
-      await putProject(updated);
       set((state) => ({
-        projects: state.projects.map((p) =>
-          p.scriptId === targetScriptId ? updated : p,
-        ),
+        projects: state.projects.map((p) => {
+          if (p.scriptId !== targetScriptId) {
+            return p;
+          }
+          return {
+            ...p,
+            ...(parsedList ?? {
+              deployments: parsedUpdated
+                ? p.deployments.map((d) =>
+                    d.deploymentId === deploymentId ? parsedUpdated : d,
+                  )
+                : p.deployments,
+            }),
+            defaultDeploymentId: deploymentId,
+          };
+        }),
         syncing: false,
         toast: {
           type: 'info',
           message: `デプロイを v${version.versionNumber} へ更新しました。`,
         },
       }));
+
+      const persistedTarget = get().projects.find(
+        (p) => p.scriptId === targetScriptId,
+      );
+      if (persistedTarget) {
+        try {
+          await putProject(persistedTarget);
+        } catch (persistErr) {
+          const { message, actionUrl } = formatError(persistErr);
+          set({
+            toast: {
+              type: 'error',
+              message: `デプロイを v${version.versionNumber} へ更新しましたが、ローカル保存に失敗しました: ${message}`,
+              actionUrl,
+            },
+          });
+        }
+      }
       return parsedUpdated ?? null;
     } catch (err) {
       const { message, actionUrl } = formatError(err);
+      const fullMessage =
+        createdVersionNumber !== null
+          ? `バージョン v${createdVersionNumber} は作成済みですが、デプロイの更新に失敗しました: ${message}`
+          : message;
       set((state) => ({
         auth: isUnauthorizedError(err) ? { authenticated: false } : state.auth,
         syncing: false,
-        toast: { type: 'error', message, actionUrl },
+        toast: { type: 'error', message: fullMessage, actionUrl },
       }));
       return null;
     }

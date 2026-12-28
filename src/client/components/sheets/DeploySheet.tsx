@@ -10,7 +10,7 @@ import {
   Star,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { isProjectDirty } from '../../lib/snapshot.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
 
@@ -48,6 +48,15 @@ export function DeploySheet({ open, onClose }: DeploySheetProps) {
   const [selectedDeploymentId, setSelectedDeploymentId] = useState('');
   const [description, setDescription] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!open || !activeProject) {
@@ -81,8 +90,12 @@ export function DeploySheet({ open, onClose }: DeploySheetProps) {
   const copyUrl = async (id: string, url: string) => {
     try {
       await navigator.clipboard.writeText(url);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
       setCopiedId(id);
-      window.setTimeout(() => {
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
         setCopiedId((cur) => (cur === id ? null : cur));
       }, 1800);
     } catch {
@@ -273,8 +286,9 @@ export function DeploySheet({ open, onClose }: DeploySheetProps) {
                   更新先デプロイ（URL 維持）
                   <select
                     value={selectedDeploymentId}
+                    disabled={syncing}
                     onChange={(e) => setSelectedDeploymentId(e.target.value)}
-                    className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-base text-slate-100 outline-none focus:border-sky-500"
+                    className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-base text-slate-100 outline-none focus:border-sky-500 disabled:opacity-50"
                   >
                     {versionedDeployments.map((d) => (
                       <option key={d.deploymentId} value={d.deploymentId}>
@@ -294,9 +308,10 @@ export function DeploySheet({ open, onClose }: DeploySheetProps) {
                 <input
                   type="text"
                   value={description}
+                  disabled={syncing}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="例: フォーム送信バグを修正"
-                  className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-base text-slate-100 outline-none focus:border-sky-500"
+                  className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-base text-slate-100 outline-none focus:border-sky-500 disabled:opacity-50"
                 />
               </label>
 

@@ -1,5 +1,5 @@
 import { AlertTriangle, Code2, Globe, ShieldCheck } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   type ManifestPatch,
   mergeAppsScriptManifest,
@@ -23,6 +23,12 @@ export function ManifestForm({
 }: ManifestFormProps) {
   const [guardNotice, setGuardNotice] = useState<string | null>(null);
   const parsed = parseAppsScriptManifest(source);
+  const parsedTimeZone = parsed.ok ? parsed.config.timeZone : '';
+  const [timeZoneInput, setTimeZoneInput] = useState(parsedTimeZone);
+
+  useEffect(() => {
+    setTimeZoneInput(parsedTimeZone);
+  }, [parsedTimeZone]);
 
   if (!parsed.ok) {
     return (
@@ -211,8 +217,23 @@ export function ManifestForm({
               タイムゾーン（timeZone）
               <input
                 type="text"
-                value={config.timeZone}
-                onChange={(e) => applyPatch({ timeZone: e.target.value })}
+                value={timeZoneInput}
+                onChange={(e) => {
+                  const nextValue = e.target.value;
+                  setTimeZoneInput(nextValue);
+                  if (nextValue.trim()) {
+                    applyPatch({ timeZone: nextValue });
+                  }
+                }}
+                onBlur={() => {
+                  if (!timeZoneInput.trim()) {
+                    setTimeZoneInput(config.timeZone);
+                  } else if (timeZoneInput !== timeZoneInput.trim()) {
+                    const trimmed = timeZoneInput.trim();
+                    setTimeZoneInput(trimmed);
+                    applyPatch({ timeZone: trimmed });
+                  }
+                }}
                 placeholder="Asia/Tokyo"
                 className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 font-mono text-base text-slate-100 outline-none focus:border-sky-500"
               />
@@ -222,9 +243,12 @@ export function ManifestForm({
                 <button
                   key={tz}
                   type="button"
-                  onClick={() => applyPatch({ timeZone: tz })}
+                  onClick={() => {
+                    setTimeZoneInput(tz);
+                    applyPatch({ timeZone: tz });
+                  }}
                   className={`rounded-lg border px-2.5 py-1 font-mono text-[11px] ${
-                    config.timeZone === tz
+                    timeZoneInput.trim() === tz
                       ? 'border-sky-500 bg-sky-950/60 text-sky-300'
                       : 'border-slate-700 bg-slate-950 text-slate-400 active:bg-slate-800'
                   }`}

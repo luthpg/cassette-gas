@@ -82,6 +82,7 @@ export interface GasDeploymentRaw {
 
 export interface GasDeploymentsResponse {
   deployments?: GasDeploymentRaw[];
+  nextPageToken?: string;
 }
 
 export interface GasVersionResponse {

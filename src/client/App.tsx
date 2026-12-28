@@ -347,6 +347,7 @@ export function App() {
       />
       <FileSheet open={fileSheetOpen} onClose={() => setFileSheetOpen(false)} />
       <DeploySheet
+        key={activeScriptId ?? 'none'}
         open={deploySheetOpen}
         onClose={() => setDeploySheetOpen(false)}
       />

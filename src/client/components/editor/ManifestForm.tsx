@@ -16,6 +16,15 @@ interface ManifestFormProps {
 
 const TIMEZONE_PRESETS = ['Asia/Tokyo', 'UTC', 'America/Los_Angeles'];
 
+function isValidTimeZone(value: string): boolean {
+  try {
+    new Intl.DateTimeFormat(undefined, { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function ManifestForm({
   source,
   onChange,
@@ -25,9 +34,11 @@ export function ManifestForm({
   const parsed = parseAppsScriptManifest(source);
   const parsedTimeZone = parsed.ok ? parsed.config.timeZone : '';
   const [timeZoneInput, setTimeZoneInput] = useState(parsedTimeZone);
+  const [timeZoneError, setTimeZoneError] = useState<string | null>(null);
 
   useEffect(() => {
     setTimeZoneInput(parsedTimeZone);
+    setTimeZoneError(null);
   }, [parsedTimeZone]);
 
   if (!parsed.ok) {
@@ -219,25 +230,47 @@ export function ManifestForm({
                 type="text"
                 value={timeZoneInput}
                 onChange={(e) => {
-                  const nextValue = e.target.value;
-                  setTimeZoneInput(nextValue);
-                  if (nextValue.trim()) {
-                    applyPatch({ timeZone: nextValue });
+                  setTimeZoneInput(e.target.value);
+                  if (timeZoneError) {
+                    setTimeZoneError(null);
                   }
                 }}
                 onBlur={() => {
-                  if (!timeZoneInput.trim()) {
+                  const trimmed = timeZoneInput.trim();
+                  if (!trimmed) {
                     setTimeZoneInput(config.timeZone);
-                  } else if (timeZoneInput !== timeZoneInput.trim()) {
-                    const trimmed = timeZoneInput.trim();
-                    setTimeZoneInput(trimmed);
+                    setTimeZoneError(null);
+                    return;
+                  }
+                  if (!isValidTimeZone(trimmed)) {
+                    setTimeZoneError(
+                      '有効な IANA タイムゾーンを入力してください（例: Asia/Tokyo, UTC）',
+                    );
+                    return;
+                  }
+                  setTimeZoneError(null);
+                  setTimeZoneInput(trimmed);
+                  if (trimmed !== config.timeZone) {
                     applyPatch({ timeZone: trimmed });
                   }
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.currentTarget.blur();
+                  }
+                }}
                 placeholder="Asia/Tokyo"
-                className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 font-mono text-base text-slate-100 outline-none focus:border-sky-500"
+                aria-invalid={Boolean(timeZoneError)}
+                className={`mt-1.5 w-full rounded-xl border bg-slate-950 px-3 py-2.5 font-mono text-base text-slate-100 outline-none ${
+                  timeZoneError
+                    ? 'border-rose-500 focus:border-rose-400'
+                    : 'border-slate-700 focus:border-sky-500'
+                }`}
               />
             </label>
+            {timeZoneError && (
+              <p className="text-[11px] text-rose-300">{timeZoneError}</p>
+            )}
             <div className="flex flex-wrap gap-1.5">
               {TIMEZONE_PRESETS.map((tz) => (
                 <button
@@ -245,10 +278,11 @@ export function ManifestForm({
                   type="button"
                   onClick={() => {
                     setTimeZoneInput(tz);
+                    setTimeZoneError(null);
                     applyPatch({ timeZone: tz });
                   }}
                   className={`rounded-lg border px-2.5 py-1 font-mono text-[11px] ${
-                    timeZoneInput.trim() === tz
+                    config.timeZone === tz && !timeZoneError
                       ? 'border-sky-500 bg-sky-950/60 text-sky-300'
                       : 'border-slate-700 bg-slate-950 text-slate-400 active:bg-slate-800'
                   }`}

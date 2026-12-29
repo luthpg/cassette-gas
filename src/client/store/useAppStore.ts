@@ -583,7 +583,6 @@ export const useAppStore = create<AppState>((set, get) => ({
         projects: state.projects.map((p) =>
           p.scriptId === targetScriptId ? { ...p, ...deployPatch } : p,
         ),
-        syncing: false,
       }));
       const persistedTarget = get().projects.find(
         (p) => p.scriptId === targetScriptId,
@@ -594,14 +593,17 @@ export const useAppStore = create<AppState>((set, get) => ({
         } catch (persistErr) {
           const { message, actionUrl } = formatError(persistErr);
           set({
+            syncing: false,
             toast: {
               type: 'error',
               message: `デプロイ一覧は更新しましたが、ローカル保存に失敗しました: ${message}`,
               actionUrl,
             },
           });
+          return true;
         }
       }
+      set({ syncing: false });
       return true;
     } catch (err) {
       const { message, actionUrl } = formatError(err);
@@ -720,11 +722,6 @@ export const useAppStore = create<AppState>((set, get) => ({
             defaultDeploymentId: nextDefaultId,
           };
         }),
-        syncing: false,
-        toast: {
-          type: 'info',
-          message: `v${version.versionNumber} で新規デプロイを作成しました。`,
-        },
       }));
 
       const persistedTarget = get().projects.find(
@@ -736,14 +733,23 @@ export const useAppStore = create<AppState>((set, get) => ({
         } catch (persistErr) {
           const { message, actionUrl } = formatError(persistErr);
           set({
+            syncing: false,
             toast: {
               type: 'error',
               message: `v${version.versionNumber} で新規デプロイを作成しましたが、ローカル保存に失敗しました: ${message}`,
               actionUrl,
             },
           });
+          return parsedCreated ?? null;
         }
       }
+      set({
+        syncing: false,
+        toast: {
+          type: 'info',
+          message: `v${version.versionNumber} で新規デプロイを作成しました。`,
+        },
+      });
       return parsedCreated ?? null;
     } catch (err) {
       const { message, actionUrl } = formatError(err);
@@ -838,11 +844,6 @@ export const useAppStore = create<AppState>((set, get) => ({
             defaultDeploymentId: deploymentId,
           };
         }),
-        syncing: false,
-        toast: {
-          type: 'info',
-          message: `デプロイを v${version.versionNumber} へ更新しました。`,
-        },
       }));
 
       const persistedTarget = get().projects.find(
@@ -854,14 +855,23 @@ export const useAppStore = create<AppState>((set, get) => ({
         } catch (persistErr) {
           const { message, actionUrl } = formatError(persistErr);
           set({
+            syncing: false,
             toast: {
               type: 'error',
               message: `デプロイを v${version.versionNumber} へ更新しましたが、ローカル保存に失敗しました: ${message}`,
               actionUrl,
             },
           });
+          return parsedUpdated ?? null;
         }
       }
+      set({
+        syncing: false,
+        toast: {
+          type: 'info',
+          message: `デプロイを v${version.versionNumber} へ更新しました。`,
+        },
+      });
       return parsedUpdated ?? null;
     } catch (err) {
       const { message, actionUrl } = formatError(err);

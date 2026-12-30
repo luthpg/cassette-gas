@@ -255,7 +255,7 @@ export function ManifestForm({
                   }
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                     e.currentTarget.blur();
                   }
                 }}

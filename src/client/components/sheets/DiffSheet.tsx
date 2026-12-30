@@ -6,7 +6,7 @@ import {
   GitCompareArrows,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   computeProjectDiff,
   type FileDiffItem,
@@ -77,7 +77,11 @@ function DiffFileCard({ item }: { item: FileDiffItem }) {
       {!collapsed && (
         <div className="border-t border-slate-800 bg-slate-950 font-mono text-xs">
           {item.hunks.length === 0 ? (
-            <p className="px-3 py-2 text-slate-500">空のファイルです</p>
+            <p className="px-3 py-2 text-slate-500">
+              {item.lineEndingChanged
+                ? '改行コード（CRLF / LF）のみ変更されています'
+                : '空のファイルです'}
+            </p>
           ) : (
             item.hunks.map((hunk) => (
               <div
@@ -147,6 +151,21 @@ function DiffFileCard({ item }: { item: FileDiffItem }) {
 export function DiffSheet({ open, onClose, online }: DiffSheetProps) {
   const { auth, projects, activeScriptId, syncing, pushActiveProject } =
     useAppStore();
+  const mountedRef = useRef(true);
+  const prevOpenRef = useRef(open);
+  const openSessionRef = useRef(0);
+
+  if (prevOpenRef.current !== open) {
+    prevOpenRef.current = open;
+    openSessionRef.current += 1;
+  }
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const activeProject =
     projects.find((p) => p.scriptId === activeScriptId) ?? null;
@@ -225,9 +244,16 @@ export function DiffSheet({ open, onClose, online }: DiffSheetProps) {
                 ) {
                   return;
                 }
+                const startedScriptId = activeProject.scriptId;
+                const startedSession = openSessionRef.current;
                 void pushActiveProject().then(() => {
-                  const latestToast = useAppStore.getState().toast;
-                  if (latestToast?.type !== 'error') {
+                  const state = useAppStore.getState();
+                  if (
+                    mountedRef.current &&
+                    openSessionRef.current === startedSession &&
+                    state.activeScriptId === startedScriptId &&
+                    state.toast?.type !== 'error'
+                  ) {
                     onClose();
                   }
                 });

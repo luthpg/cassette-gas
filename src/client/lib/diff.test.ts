@@ -58,4 +58,23 @@ describe('diff', () => {
     expect(summary.totalAdded).toBe(2);
     expect(summary.totalRemoved).toBe(2);
   });
+
+  it('flags line-ending-only changes instead of reporting empty hunks', () => {
+    const project: LocalProject = {
+      scriptId: 'script-2',
+      title: 'CRLF Test',
+      files: [{ name: 'Code', type: 'SERVER_JS', source: 'a\nb\n' }],
+      remoteSnapshot: {
+        'SERVER_JS:Code': 'a\r\nb\r\n',
+      },
+      deployments: [],
+      lastSyncedAt: '2026-12-30T00:00:00.000Z',
+    };
+
+    const summary = computeProjectDiff(project);
+    expect(summary.changedCount).toBe(1);
+    expect(summary.files[0].status).toBe('modified');
+    expect(summary.files[0].hunks).toEqual([]);
+    expect(summary.files[0].lineEndingChanged).toBe(true);
+  });
 });

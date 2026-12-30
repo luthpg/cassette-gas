@@ -3,6 +3,7 @@ import type {
   CompletionContext,
   CompletionResult,
 } from '@codemirror/autocomplete';
+import { syntaxTree } from '@codemirror/language';
 
 export interface GasMemberCompletion {
   n: string;
@@ -65,7 +66,10 @@ export function loadGasCompletions(): Promise<GasCompletionsData | null> {
   if (!cachedDataPromise) {
     cachedDataPromise = import('../generated/gas-completions.json')
       .then((mod) => (mod.default ?? mod) as GasCompletionsData)
-      .catch(() => null);
+      .catch(() => {
+        cachedDataPromise = null;
+        return null;
+      });
   }
   return cachedDataPromise;
 }
@@ -95,6 +99,15 @@ function memberToCompletion(member: GasMemberCompletion): Completion {
 
   if (isMethod) {
     completion.apply = (view, _completion, from, to) => {
+      const nextChar = view.state.doc.sliceString(to, to + 1);
+      if (nextChar === '(') {
+        view.dispatch({
+          changes: { from, to, insert: member.n },
+          selection: { anchor: from + member.n.length },
+          scrollIntoView: true,
+        });
+        return;
+      }
       const insert = `${member.n}()`;
       const hasParams = sig !== '()';
       const cursor = hasParams
@@ -111,47 +124,96 @@ function memberToCompletion(member: GasMemberCompletion): Completion {
   return completion;
 }
 
+const MAX_CHAIN_SCAN_LEN = 256;
+
+function isIdentChar(ch: string): boolean {
+  const code = ch.charCodeAt(0);
+  return (
+    (code >= 48 && code <= 57) || // 0-9
+    (code >= 65 && code <= 90) || // A-Z
+    (code >= 97 && code <= 122) || // a-z
+    code === 95 || // _
+    code === 36 // $
+  );
+}
+
+function isIdentStart(ch: string): boolean {
+  const code = ch.charCodeAt(0);
+  return (
+    (code >= 65 && code <= 90) || // A-Z
+    (code >= 97 && code <= 122) || // a-z
+    code === 95 || // _
+    code === 36 // $
+  );
+}
+
 /**
- * Parse a trailing member chain right before the cursor (e.g.
- * "SpreadsheetApp.getActiveSpreadsheet().get" -> { segments: ["SpreadsheetApp", "getActiveSpreadsheet"], prefix: "get" }).
+ * Parse a trailing member chain right before the cursor using a linear backward scan.
+ * (e.g. "SpreadsheetApp.getActiveSpreadsheet().get" -> { segments: ["SpreadsheetApp", "getActiveSpreadsheet"], prefix: "get" }).
  * Returns null if the cursor is not in a member access expression.
  */
 function parseMemberChain(
   lineBeforeCursor: string,
 ): { segments: string[]; prefix: string } | null {
-  // Match a chain ending with `.` + optional partial identifier
-  // Allows simple balanced single-level call parens like foo(a, 'b')
-  const match = lineBeforeCursor.match(
-    /([A-Za-z_$][\w$]*(?:\([^()]*\))?(?:\.[A-Za-z_$][\w$]*(?:\([^()]*\))?)*)\.([A-Za-z_$][\w$]*)?$/,
-  );
-  if (!match) {
+  const text =
+    lineBeforeCursor.length > MAX_CHAIN_SCAN_LEN
+      ? lineBeforeCursor.slice(-MAX_CHAIN_SCAN_LEN)
+      : lineBeforeCursor;
+
+  let i = text.length;
+  // 1. Read trailing partial identifier (prefix after the last '.')
+  const prefixEnd = i;
+  while (i > 0 && isIdentChar(text[i - 1])) {
+    i--;
+  }
+  const prefix = text.slice(i, prefixEnd);
+
+  // Must be immediately preceded by '.'
+  if (i === 0 || text[i - 1] !== '.') {
     return null;
   }
+  i--; // consume '.'
 
-  const rawChain = match[1];
-  const prefix = match[2] ?? '';
-
-  // Split chain by '.' outside parentheses
-  const segments: string[] = [];
-  let depth = 0;
-  let start = 0;
-  for (let i = 0; i < rawChain.length; i++) {
-    const ch = rawChain[i];
-    if (ch === '(') depth++;
-    else if (ch === ')') depth--;
-    else if (ch === '.' && depth === 0) {
-      segments.push(rawChain.slice(start, i));
-      start = i + 1;
+  // 2. Walk backward through `<ident>(...)?` segments separated by '.'
+  const reversedSegments: string[] = [];
+  while (i > 0) {
+    if (text[i - 1] === ')') {
+      // Skip balanced simple call parentheses (reject nested parens beyond simple calls)
+      let depth = 1;
+      i--;
+      while (i > 0 && depth > 0) {
+        const ch = text[i - 1];
+        if (ch === ')') depth++;
+        else if (ch === '(') depth--;
+        i--;
+      }
+      if (depth !== 0) {
+        break;
+      }
     }
-  }
-  segments.push(rawChain.slice(start));
 
-  const cleaned = segments.map((seg) => seg.replace(/\([^()]*\)$/, '').trim());
-  if (cleaned.some((s) => !s)) {
+    const segEnd = i;
+    while (i > 0 && isIdentChar(text[i - 1])) {
+      i--;
+    }
+    const seg = text.slice(i, segEnd);
+    if (!seg || !isIdentStart(seg[0])) {
+      break;
+    }
+    reversedSegments.push(seg);
+
+    if (i > 0 && text[i - 1] === '.') {
+      i--;
+      continue;
+    }
+    break;
+  }
+
+  if (reversedSegments.length === 0) {
     return null;
   }
 
-  return { segments: cleaned, prefix };
+  return { segments: reversedSegments.reverse(), prefix };
 }
 
 /**
@@ -232,9 +294,36 @@ export function resolveGasCompletions(
   };
 }
 
+const IGNORED_NODE_NAMES = new Set([
+  'String',
+  'TemplateString',
+  'LineComment',
+  'BlockComment',
+  'RegExp',
+]);
+
+function isInsideStringOrComment(context: CompletionContext): boolean {
+  const tree = syntaxTree(context.state);
+  let node: ReturnType<typeof tree.resolveInner> | null = tree.resolveInner(
+    context.pos,
+    -1,
+  );
+  while (node) {
+    if (IGNORED_NODE_NAMES.has(node.name)) {
+      return true;
+    }
+    node = node.parent;
+  }
+  return false;
+}
+
 export async function gasCompletionSource(
   context: CompletionContext,
 ): Promise<CompletionResult | null> {
+  if (isInsideStringOrComment(context)) {
+    return null;
+  }
+
   const data = await loadGasCompletions();
   if (!data) {
     return null;

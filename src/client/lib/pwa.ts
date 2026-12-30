@@ -1,12 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-export function useOnlineStatus(): boolean {
+export function useOnlineStatus(onReconnect?: () => void): boolean {
   const [online, setOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
+  const onReconnectRef = useRef(onReconnect);
+  onReconnectRef.current = onReconnect;
 
   useEffect(() => {
-    const handleOnline = () => setOnline(true);
+    const handleOnline = () => {
+      setOnline(true);
+      onReconnectRef.current?.();
+    };
     const handleOffline = () => setOnline(false);
 
     window.addEventListener('online', handleOnline);
@@ -32,8 +37,9 @@ export function registerServiceWorker(
   }
 
   let refreshing = false;
+  const hadController = Boolean(navigator.serviceWorker.controller);
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (refreshing) {
+    if (!hadController || refreshing) {
       return;
     }
     refreshing = true;

@@ -57,7 +57,9 @@ self.addEventListener('fetch', (event) => {
         .then((response) => {
           if (response.ok) {
             const clone = response.clone();
-            void caches.open(CACHE_NAME).then((cache) => cache.put('/', clone));
+            event.waitUntil(
+              caches.open(CACHE_NAME).then((cache) => cache.put('/', clone)),
+            );
           }
           return response;
         })
@@ -79,11 +81,16 @@ self.addEventListener('fetch', (event) => {
           return cached;
         }
         return fetch(request).then((response) => {
-          if (response.ok) {
+          const contentType = (
+            response.headers.get('Content-Type') ?? ''
+          ).toLowerCase();
+          if (response.ok && !contentType.startsWith('text/html')) {
             const clone = response.clone();
-            void caches
-              .open(CACHE_NAME)
-              .then((cache) => cache.put(request, clone));
+            event.waitUntil(
+              caches
+                .open(CACHE_NAME)
+                .then((cache) => cache.put(request, clone)),
+            );
           }
           return response;
         });

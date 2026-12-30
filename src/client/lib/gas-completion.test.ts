@@ -52,4 +52,12 @@ describe('gas-completion', () => {
     expect(res?.prefixLength).toBe(2);
     expect(res?.options.some((o) => o.label === 'log')).toBe(true);
   });
+
+  it('handles very long identifiers without backtracking', () => {
+    const start = performance.now();
+    const res = resolveGasCompletions('a'.repeat(16000), data);
+    const elapsed = performance.now() - start;
+    expect(res).not.toBeNull();
+    expect(elapsed).toBeLessThan(100);
+  });
 });

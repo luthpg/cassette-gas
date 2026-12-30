@@ -27,6 +27,7 @@ export interface FileDiffItem {
   addedCount: number;
   removedCount: number;
   hunks: DiffHunk[];
+  lineEndingChanged?: boolean;
 }
 
 export interface ProjectDiffSummary {
@@ -300,6 +301,7 @@ export function computeProjectDiff(project: LocalProject): ProjectDiffSummary {
         addedCount,
         removedCount,
         hunks,
+        ...(hunks.length === 0 ? { lineEndingChanged: true } : {}),
       });
       totalAdded += addedCount;
       totalRemoved += removedCount;

@@ -44,6 +44,7 @@ export function App() {
     syncing,
     toast,
     init,
+    refreshAuth,
     logout,
     pullActiveProject,
     pushActiveProject,
@@ -60,7 +61,9 @@ export function App() {
     'form',
   );
   const [applySwUpdate, setApplySwUpdate] = useState<(() => void) | null>(null);
-  const online = useOnlineStatus();
+  const online = useOnlineStatus(() => {
+    void refreshAuth();
+  });
 
   useEffect(() => {
     void init();

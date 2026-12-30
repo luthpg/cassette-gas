@@ -266,9 +266,14 @@ export function resolveGasCompletions(
     };
   }
 
-  // Top-level global / trigger completion
-  const wordMatch = lineBeforeCursor.match(/([A-Za-z_$][\w$]*)$/);
-  const word = wordMatch?.[1] ?? '';
+  // Top-level global / trigger completion (linear backward scan to avoid regex backtracking)
+  let wordStart = lineBeforeCursor.length;
+  while (wordStart > 0 && isIdentChar(lineBeforeCursor[wordStart - 1])) {
+    wordStart--;
+  }
+  const candidate = lineBeforeCursor.slice(wordStart);
+  const word =
+    candidate.length > 0 && isIdentStart(candidate[0]) ? candidate : '';
   if (!explicit && word.length < 2) {
     return null;
   }

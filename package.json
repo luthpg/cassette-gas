@@ -6,7 +6,7 @@
     "dev": "cf dev",
     "generate:completions": "node scripts/extract-gas-completions.mjs",
     "build": "pnpm generate:completions && cf build && node scripts/stamp-sw.mjs",
-    "deploy": "cf deploy",
+    "deploy": "pnpm build && cf deploy --prebuilt",
     "typecheck": "cf workers types && tsc",
     "lint": "biome check",
     "format": "biome check --write",

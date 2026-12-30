@@ -56,8 +56,10 @@ describe('gas-completion', () => {
   it('handles very long identifiers without backtracking', () => {
     const start = performance.now();
     const res = resolveGasCompletions('a'.repeat(16000), data);
+    const symbolEnd = resolveGasCompletions(`${'a'.repeat(16000)}!`, data);
     const elapsed = performance.now() - start;
-    expect(res).not.toBeNull();
+    expect(res?.prefixLength).toBe(16000);
+    expect(symbolEnd).toBeNull();
     expect(elapsed).toBeLessThan(100);
   });
 });

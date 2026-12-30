@@ -6,10 +6,13 @@ import {
   ExternalLink,
   FileCode2,
   FolderKanban,
+  GitCompareArrows,
   LogIn,
   LogOut,
+  RefreshCw,
   Rocket,
   SlidersHorizontal,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -20,8 +23,10 @@ import {
 } from './components/editor/CodeEditor.tsx';
 import { ManifestForm } from './components/editor/ManifestForm.tsx';
 import { DeploySheet } from './components/sheets/DeploySheet.tsx';
+import { DiffSheet } from './components/sheets/DiffSheet.tsx';
 import { FileSheet } from './components/sheets/FileSheet.tsx';
 import { ProjectSheet } from './components/sheets/ProjectSheet.tsx';
+import { registerServiceWorker, useOnlineStatus } from './lib/pwa.ts';
 import {
   getFileDisplayName,
   getFileKey,
@@ -50,13 +55,22 @@ export function App() {
   const [projectSheetOpen, setProjectSheetOpen] = useState(false);
   const [fileSheetOpen, setFileSheetOpen] = useState(false);
   const [deploySheetOpen, setDeploySheetOpen] = useState(false);
+  const [diffSheetOpen, setDiffSheetOpen] = useState(false);
   const [manifestViewMode, setManifestViewMode] = useState<'form' | 'raw'>(
     'form',
   );
+  const [applySwUpdate, setApplySwUpdate] = useState<(() => void) | null>(null);
+  const online = useOnlineStatus();
 
   useEffect(() => {
     void init();
   }, [init]);
+
+  useEffect(() => {
+    registerServiceWorker((apply) => {
+      setApplySwUpdate(() => apply);
+    });
+  }, []);
 
   const activeProject =
     projects.find((p) => p.scriptId === activeScriptId) ?? null;
@@ -89,6 +103,15 @@ export function App() {
         </button>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {!online && (
+            <span
+              className="flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-300"
+              title="オフライン（ローカル編集のみ可能）"
+            >
+              <WifiOff className="h-3 w-3" />
+              <span>オフライン</span>
+            </span>
+          )}
           {activeProject && (
             <a
               href={`https://script.google.com/home/projects/${encodeURIComponent(activeProject.scriptId)}/edit`}
@@ -171,9 +194,43 @@ export function App() {
                 </button>
               </div>
             )}
-            <span className="text-[11px] text-slate-500">
-              {dirty ? '未Pushあり' : '同期済み'}
-            </span>
+            <button
+              type="button"
+              onClick={() => setDiffSheetOpen(true)}
+              className={`flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] active:bg-slate-800 ${
+                dirty
+                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                  : 'border-slate-800 bg-slate-900 text-slate-400'
+              }`}
+              aria-label="変更差分を表示"
+            >
+              <GitCompareArrows className="h-3 w-3" />
+              <span>{dirty ? '差分あり' : '同期済み'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {applySwUpdate && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-sky-800/80 bg-sky-950/90 px-3 py-1.5 text-xs text-sky-100">
+          <span>新しいバージョンが利用可能です</span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => applySwUpdate()}
+              className="flex items-center gap-1 rounded-md bg-sky-600 px-2 py-0.5 text-[11px] font-semibold text-white active:bg-sky-500"
+            >
+              <RefreshCw className="h-3 w-3" />
+              <span>更新</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setApplySwUpdate(null)}
+              className="rounded p-0.5 text-sky-300 active:bg-sky-900"
+              aria-label="更新通知を閉じる"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         </div>
       )}
@@ -281,7 +338,7 @@ export function App() {
 
         <button
           type="button"
-          disabled={!activeProject || !auth.authenticated || syncing}
+          disabled={!activeProject || !auth.authenticated || !online || syncing}
           onClick={() => {
             if (
               dirty &&
@@ -301,7 +358,7 @@ export function App() {
 
         <button
           type="button"
-          disabled={!activeProject || !auth.authenticated || syncing}
+          disabled={!activeProject || !auth.authenticated || !online || syncing}
           onClick={() => {
             if (
               !window.confirm(
@@ -350,6 +407,12 @@ export function App() {
         key={activeScriptId ?? 'none'}
         open={deploySheetOpen}
         onClose={() => setDeploySheetOpen(false)}
+      />
+      <DiffSheet
+        key={`diff:${activeScriptId ?? 'none'}`}
+        open={diffSheetOpen}
+        onClose={() => setDiffSheetOpen(false)}
+        online={online}
       />
     </div>
   );

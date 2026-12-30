@@ -4,7 +4,8 @@
   "packageManager": "pnpm@11.15.1",
   "scripts": {
     "dev": "cf dev",
-    "build": "cf build",
+    "generate:completions": "node scripts/extract-gas-completions.mjs",
+    "build": "pnpm generate:completions && cf build",
     "deploy": "cf deploy",
     "typecheck": "cf workers types && tsc",
     "lint": "biome check",
@@ -12,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-html": "^6.4.12",
     "@codemirror/lang-javascript": "^6.2.5",
@@ -32,6 +34,7 @@
     "@cloudflare/vite-plugin": "^2.0.0-rc.10",
     "@hono/cli": "^1.0.0",
     "@tailwindcss/vite": "^4.3.5",
+    "@types/google-apps-script": "^2.0.19",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",

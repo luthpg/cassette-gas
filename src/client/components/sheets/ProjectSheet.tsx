@@ -58,7 +58,10 @@ export function ProjectSheet({ open, onClose }: ProjectSheetProps) {
     fetchDriveScripts();
   }, [open, tab, auth.authenticated, fetchDriveScripts]);
 
-  const handleClone = async (rawId: string): Promise<boolean> => {
+  const handleClone = async (
+    rawId: string,
+    fallbackTitle?: string,
+  ): Promise<boolean> => {
     const id = rawId.trim();
     if (!id || syncing) {
       return false;
@@ -75,7 +78,7 @@ export function ProjectSheet({ open, onClose }: ProjectSheetProps) {
       }
       force = true;
     }
-    return cloneProject(id, { force });
+    return cloneProject(id, { force, fallbackTitle });
   };
 
   if (!open) {
@@ -311,7 +314,7 @@ export function ProjectSheet({ open, onClose }: ProjectSheetProps) {
                         type="button"
                         disabled={syncing}
                         onClick={async () => {
-                          const ok = await handleClone(item.id);
+                          const ok = await handleClone(item.id, item.name);
                           if (ok) {
                             onClose();
                           }

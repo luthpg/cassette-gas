@@ -93,7 +93,7 @@ interface AppState {
   createProject: (title: string) => Promise<boolean>;
   cloneProject: (
     scriptId: string,
-    options?: { force?: boolean },
+    options?: { force?: boolean; fallbackTitle?: string },
   ) => Promise<boolean>;
   pullActiveProject: () => Promise<boolean>;
   pushActiveProject: () => Promise<boolean>;
@@ -350,8 +350,22 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     set({ syncing: true, toast: null });
     try {
+      const fallbackTitle =
+        options?.fallbackTitle?.trim() || existingBefore?.title || scriptId;
       const [meta, content, deploymentsRes] = await Promise.all([
-        getGasProjectMeta(scriptId),
+        getGasProjectMeta(scriptId).catch((err: unknown) => {
+          if (
+            err instanceof ApiError &&
+            (err.status === 401 || err.status === 403)
+          ) {
+            throw err;
+          }
+          return {
+            scriptId,
+            title: fallbackTitle,
+            parentId: existingBefore?.parentId,
+          };
+        }),
         getGasProjectContent(scriptId),
         listGasDeployments(scriptId).catch(() => ({ deployments: [] })),
       ]);

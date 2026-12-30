@@ -31,6 +31,29 @@ function isValidGasFile(
   );
 }
 
+const RETRYABLE_GET_STATUSES = new Set([502, 503, 504]);
+const GET_RETRY_DELAYS_MS = [300, 800];
+
+function formatEndpointLabel(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return parsed.pathname.replace(/^\/v\d+/, '') || parsed.pathname;
+  } catch {
+    return url;
+  }
+}
+
+function isHtmlPayload(contentType: string | null, text: string): boolean {
+  if (contentType?.toLowerCase().includes('text/html')) {
+    return true;
+  }
+  return /^\s*<(?:!doctype|html)\b/i.test(text);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function proxyGoogleApi(
   c: Context<{ Bindings: Env }>,
   url: string,
@@ -57,13 +80,30 @@ async function proxyGoogleApi(
     );
   }
 
+  const method = (init.method ?? 'GET').toUpperCase();
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${sessionResult.session.accessToken}`);
+  if (!headers.has('Accept')) {
+    headers.set('Accept', 'application/json');
+  }
+  if (!headers.has('User-Agent')) {
+    headers.set('User-Agent', 'cassette-gas/1.0');
+  }
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(url, { ...init, headers });
+  let res = await fetch(url, { ...init, method, headers });
+  if (method === 'GET' && RETRYABLE_GET_STATUSES.has(res.status)) {
+    for (const delayMs of GET_RETRY_DELAYS_MS) {
+      await res.body?.cancel();
+      await sleep(delayMs);
+      res = await fetch(url, { ...init, method, headers });
+      if (!RETRYABLE_GET_STATUSES.has(res.status)) {
+        break;
+      }
+    }
+  }
   const text = await res.text();
 
   if (!res.ok) {
@@ -82,15 +122,18 @@ async function proxyGoogleApi(
       );
     }
 
-    let message = `Google API error (${res.status})`;
+    const endpointLabel = `${method} ${formatEndpointLabel(url)}`;
+    let message = `Google API (${endpointLabel}) でエラーが発生しました (${res.status})`;
     try {
       const parsed = JSON.parse(text) as { error?: { message?: string } };
       if (parsed.error?.message) {
         message = parsed.error.message;
       }
     } catch {
-      if (text) {
-        message = text;
+      if (text && !isHtmlPayload(res.headers.get('content-type'), text)) {
+        message = text.length > 300 ? `${text.slice(0, 300)}...` : text;
+      } else if (res.status >= 500) {
+        message = `Google API (${endpointLabel}) が一時的に利用できません (${res.status})。しばらくしてから再度お試しください。`;
       }
     }
 

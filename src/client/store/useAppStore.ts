@@ -162,6 +162,8 @@ function snapshotsEqual(
   return keysA.every((key) => key in b && a[key] === b[key]);
 }
 
+let authRequestSeq = 0;
+
 export const useAppStore = create<AppState>((set, get) => ({
   auth: { authenticated: false },
   authLoading: true,
@@ -172,6 +174,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   toast: null,
 
   init: async () => {
+    const reqSeq = ++authRequestSeq;
     let storageErrorMessage: string | null = null;
     let transientAuthMessage: string | null = null;
     const [projects, auth] = await Promise.all([
@@ -211,24 +214,30 @@ export const useAppStore = create<AppState>((set, get) => ({
             }
           : null;
 
-    set({
+    set((state) => ({
       projects,
-      auth,
-      authLoading: false,
+      ...(reqSeq === authRequestSeq ? { auth, authLoading: false } : {}),
       activeScriptId: firstProject?.scriptId ?? null,
       activeFileKey: firstProject
         ? pickInitialFileKey(firstProject.files)
         : null,
-      toast,
-    });
+      toast: reqSeq === authRequestSeq ? toast : (state.toast ?? toast),
+    }));
   },
 
   refreshAuth: async () => {
+    const reqSeq = ++authRequestSeq;
     set({ authLoading: true });
     try {
       const auth = await getAuthMe();
+      if (reqSeq !== authRequestSeq) {
+        return;
+      }
       set({ auth, authLoading: false });
     } catch (err) {
+      if (reqSeq !== authRequestSeq) {
+        return;
+      }
       if (isTransientServerError(err)) {
         const { message, actionUrl } = formatError(err);
         set({
@@ -244,8 +253,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   logout: async () => {
     try {
       await logoutApi();
+      authRequestSeq += 1;
       set({
         auth: { authenticated: false },
+        authLoading: false,
         toast: { type: 'info', message: 'ログアウトしました。' },
       });
     } catch (err) {

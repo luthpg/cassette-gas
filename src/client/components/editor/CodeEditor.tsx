@@ -1,4 +1,9 @@
 import {
+  autocompletion,
+  completionKeymap,
+  startCompletion,
+} from '@codemirror/autocomplete';
+import {
   defaultKeymap,
   history,
   historyKeymap,
@@ -26,12 +31,14 @@ import {
 } from '@codemirror/view';
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import type { GasFileType } from '../../../shared/types.ts';
+import { gasCompletionSource } from '../../lib/gas-completion.ts';
 
 export interface CodeEditorHandle {
   insertText: (text: string, cursorOffset?: number) => void;
   moveCursor: (delta: number) => void;
   runUndo: () => void;
   runRedo: () => void;
+  triggerCompletion: () => void;
   focus: () => void;
 }
 
@@ -44,11 +51,18 @@ interface CodeEditorProps {
 function getLanguageExtension(fileType: GasFileType) {
   switch (fileType) {
     case 'SERVER_JS':
-      return javascript();
+      return [
+        javascript(),
+        autocompletion({
+          override: [gasCompletionSource],
+          activateOnTyping: true,
+          maxRenderedOptions: 25,
+        }),
+      ];
     case 'HTML':
-      return html();
+      return [html(), autocompletion({ activateOnTyping: true })];
     case 'JSON':
-      return json();
+      return [json(), autocompletion({ activateOnTyping: true })];
   }
 }
 
@@ -72,6 +86,36 @@ const mobileTheme = EditorView.theme({
   },
   '.cm-content': {
     paddingBottom: '40vh',
+  },
+  '.cm-tooltip.cm-tooltip-autocomplete': {
+    backgroundColor: '#0f172a',
+    border: '1px solid #334155',
+    borderRadius: '0.75rem',
+    overflow: 'hidden',
+    boxShadow: '0 10px 25px rgba(0, 0, 0, 0.5)',
+    fontSize: '14px',
+  },
+  '.cm-tooltip-autocomplete ul li': {
+    padding: '6px 10px',
+    color: '#e2e8f0',
+  },
+  '.cm-tooltip-autocomplete ul li[aria-selected]': {
+    backgroundColor: '#0284c7',
+    color: '#ffffff',
+  },
+  '.cm-completionDetail': {
+    color: '#94a3b8',
+    fontStyle: 'normal',
+    marginLeft: '8px',
+    fontSize: '12px',
+  },
+  '.cm-tooltip.cm-completionInfo': {
+    backgroundColor: '#0f172a',
+    border: '1px solid #334155',
+    borderRadius: '0.5rem',
+    color: '#cbd5e1',
+    fontSize: '12px',
+    padding: '6px 10px',
   },
 });
 
@@ -131,6 +175,13 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
           view.focus();
         }
       },
+      triggerCompletion() {
+        const view = viewRef.current;
+        if (view) {
+          view.focus();
+          startCompletion(view);
+        }
+      },
       focus() {
         viewRef.current?.focus();
       },
@@ -157,7 +208,12 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
           langCompartmentRef.current.of(
             getLanguageExtension(initialFileTypeRef.current),
           ),
-          keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
+          keymap.of([
+            ...completionKeymap,
+            indentWithTab,
+            ...defaultKeymap,
+            ...historyKeymap,
+          ]),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {
               onChangeRef.current(update.state.doc.toString());

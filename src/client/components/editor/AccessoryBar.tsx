@@ -11,6 +11,7 @@ interface KeyDef {
 }
 
 const KEYS: KeyDef[] = [
+  { label: '補完', action: (ed) => ed.triggerCompletion() },
   { label: 'Tab', action: (ed) => ed.insertText('  ') },
   { label: '{ }', action: (ed) => ed.insertText('{}', 1) },
   { label: '( )', action: (ed) => ed.insertText('()', 1) },

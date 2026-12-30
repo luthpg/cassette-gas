@@ -256,6 +256,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       authRequestSeq += 1;
       set({
         auth: { authenticated: false },
+        authLoading: false,
         toast: { type: 'info', message: 'ログアウトしました。' },
       });
     } catch (err) {

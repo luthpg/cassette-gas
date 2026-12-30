@@ -62,4 +62,76 @@ describe('gas-completion', () => {
     expect(symbolEnd).toBeNull();
     expect(elapsed).toBeLessThan(100);
   });
+
+  it('propagates GAS types across variable declarations and chains', () => {
+    const doc = [
+      'function main() {',
+      '  const ss = SpreadsheetApp.openById("abc");',
+      '  const sheet = ss.getActiveSheet();',
+      '  sheet.',
+    ].join('\n');
+    const res = resolveGasCompletions('  sheet.', data, false, doc);
+    expect(res).not.toBeNull();
+    expect(res?.options.some((o) => o.label === 'getRange')).toBe(true);
+    expect(res?.options.some((o) => o.label === 'appendRow')).toBe(true);
+  });
+
+  it('infers element type for array callback parameter (e.g. GmailApp.search().map((thread) => ...))', () => {
+    const doc = [
+      'function main() {',
+      '  GmailApp.search("is:unread").map((thread) => {',
+      '    thread.',
+    ].join('\n');
+    const res = resolveGasCompletions('    thread.', data, false, doc);
+    expect(res).not.toBeNull();
+    expect(res?.options.some((o) => o.label === 'getFirstMessageSubject')).toBe(
+      true,
+    );
+    expect(res?.options.some((o) => o.label === 'getMessages')).toBe(true);
+  });
+
+  it('infers element type for for...of loops and array indexing', () => {
+    const doc = [
+      'const threads = GmailApp.search("label:inbox");',
+      'const first = threads[0];',
+      'for (const t of threads) {',
+      '  t.',
+    ].join('\n');
+    const loopRes = resolveGasCompletions('  t.', data, false, doc);
+    expect(loopRes?.options.some((o) => o.label === 'getId')).toBe(true);
+
+    const indexedRes = resolveGasCompletions('first.', data, false, doc);
+    expect(indexedRes?.options.some((o) => o.label === 'getId')).toBe(true);
+
+    const arrRes = resolveGasCompletions('threads.', data, false, doc);
+    expect(arrRes?.options.some((o) => o.label === 'map')).toBe(true);
+    expect(arrRes?.options.some((o) => o.label === 'filter')).toBe(true);
+  });
+
+  it('completes JS builtins, literals, JSDoc types, and local variables', () => {
+    const doc = [
+      '/** @param {Spreadsheet} book */',
+      'function process(book) {',
+      '  const text = "hello";',
+      '  const now = new Date();',
+      '  book.',
+    ].join('\n');
+    const jsdocRes = resolveGasCompletions('  book.', data, false, doc);
+    expect(jsdocRes?.options.some((o) => o.label === 'getActiveSheet')).toBe(
+      true,
+    );
+
+    const strRes = resolveGasCompletions('  text.', data, false, doc);
+    expect(strRes?.options.some((o) => o.label === 'trim')).toBe(true);
+
+    const dateRes = resolveGasCompletions('  now.', data, false, doc);
+    expect(dateRes?.options.some((o) => o.label === 'toISOString')).toBe(true);
+
+    const jsonRes = resolveGasCompletions('JSON.', data, false, doc);
+    expect(jsonRes?.options.some((o) => o.label === 'stringify')).toBe(true);
+
+    const topRes = resolveGasCompletions('  te', data, false, doc);
+    expect(topRes?.options.some((o) => o.label === 'text')).toBe(true);
+    expect(topRes?.options.some((o) => o.label === 'process')).toBe(true);
+  });
 });

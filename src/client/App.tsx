@@ -60,10 +60,64 @@ export function App() {
   const [manifestViewMode, setManifestViewMode] = useState<'form' | 'raw'>(
     'form',
   );
+  const [lineWrapping, setLineWrapping] = useState(true);
+  const [viewportStyle, setViewportStyle] = useState<{
+    height?: string;
+    top?: string;
+    keyboardOpen: boolean;
+  }>({ keyboardOpen: false });
   const [applySwUpdate, setApplySwUpdate] = useState<(() => void) | null>(null);
   const online = useOnlineStatus(() => {
     void refreshAuth();
   });
+
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) {
+      return;
+    }
+
+    const update = () => {
+      const keyboardOpen = window.innerHeight - vv.height > 120;
+      setViewportStyle({
+        height: `${Math.round(vv.height)}px`,
+        top: `${Math.round(vv.offsetTop)}px`,
+        keyboardOpen,
+      });
+    };
+
+    update();
+    vv.addEventListener('resize', update);
+    vv.addEventListener('scroll', update);
+    return () => {
+      vv.removeEventListener('resize', update);
+      vv.removeEventListener('scroll', update);
+    };
+  }, []);
+
+  const handleFormat = () => {
+    const res = editorRef.current?.formatDocument();
+    if (!res) {
+      return;
+    }
+    if (!res.ok) {
+      useAppStore.setState({
+        toast: {
+          type: 'error',
+          message: res.error ?? 'コードの整形に失敗しました。',
+        },
+      });
+      return;
+    }
+    useAppStore.setState({
+      toast: {
+        type: 'info',
+        message: res.changed
+          ? 'コードを整形しました。'
+          : 'すでに整形済みです。',
+      },
+    });
+  };
 
   useEffect(() => {
     void init();
@@ -85,8 +139,18 @@ export function App() {
   const showManifestForm = isManifestFile && manifestViewMode === 'form';
 
   return (
-    <div className="flex h-[100dvh] flex-col overflow-hidden bg-slate-950 text-slate-100">
-      <header className="flex shrink-0 items-center justify-between border-b border-slate-800 bg-slate-900/90 px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2">
+    <div
+      style={
+        viewportStyle.height
+          ? {
+              height: viewportStyle.height,
+              top: viewportStyle.top,
+            }
+          : undefined
+      }
+      className="fixed inset-x-0 top-0 flex h-[100dvh] flex-col overflow-hidden bg-slate-950 text-slate-100"
+    >
+      <header className="flex shrink-0 items-center justify-between border-b border-slate-800 bg-slate-900/95 px-3 pt-[calc(env(safe-area-inset-top)+0.375rem)] pb-2">
         <button
           type="button"
           onClick={() => setProjectSheetOpen(true)}
@@ -271,6 +335,15 @@ export function App() {
         </div>
       )}
 
+      {activeFile && !showManifestForm && (
+        <AccessoryBar
+          editorRef={editorRef}
+          lineWrapping={lineWrapping}
+          onToggleLineWrapping={() => setLineWrapping((prev) => !prev)}
+          onFormat={handleFormat}
+        />
+      )}
+
       <main className="relative min-h-0 flex-1 overflow-hidden">
         {activeProject && activeFile ? (
           showManifestForm ? (
@@ -288,6 +361,7 @@ export function App() {
               ref={editorRef}
               value={activeFile.source}
               fileType={activeFile.type}
+              lineWrapping={lineWrapping}
               onChange={(next) => {
                 void updateFileSource(getFileKey(activeFile), next);
               }}
@@ -324,82 +398,84 @@ export function App() {
         )}
       </main>
 
-      {activeFile && !showManifestForm && (
-        <AccessoryBar editorRef={editorRef} />
+      {!viewportStyle.keyboardOpen && (
+        <nav className="grid shrink-0 grid-cols-5 border-t border-slate-800 bg-slate-900 pb-[env(safe-area-inset-bottom)] text-[11px] font-medium">
+          <button
+            type="button"
+            disabled={!activeProject}
+            onClick={() => setFileSheetOpen(true)}
+            className="flex flex-col items-center gap-1 py-2 text-slate-300 active:bg-slate-800 disabled:opacity-35"
+          >
+            <FileCode2 className="h-4 w-4" />
+            <span>ファイル</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={
+              !activeProject || !auth.authenticated || !online || syncing
+            }
+            onClick={() => {
+              if (
+                dirty &&
+                !window.confirm(
+                  '未 Push のローカル変更があります。リモートの内容で上書きしますか？',
+                )
+              ) {
+                return;
+              }
+              void pullActiveProject();
+            }}
+            className="flex flex-col items-center gap-1 py-2 text-slate-300 active:bg-slate-800 disabled:opacity-35"
+          >
+            <ArrowDownToLine className="h-4 w-4" />
+            <span>Pull</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={
+              !activeProject || !auth.authenticated || !online || syncing
+            }
+            onClick={() => {
+              if (
+                !window.confirm(
+                  `「${activeProject?.title}」の全ファイルを GAS へ Push しますか？`,
+                )
+              ) {
+                return;
+              }
+              void pushActiveProject();
+            }}
+            className="relative flex flex-col items-center gap-1 py-2 text-slate-300 active:bg-slate-800 disabled:opacity-35"
+          >
+            <ArrowUpFromLine className="h-4 w-4" />
+            <span>Push</span>
+            {dirty && (
+              <span className="absolute top-1.5 right-6 h-2 w-2 rounded-full bg-amber-400" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            disabled={!activeProject}
+            onClick={() => setDeploySheetOpen(true)}
+            className="flex flex-col items-center gap-1 py-2 text-slate-300 active:bg-slate-800 disabled:opacity-35"
+          >
+            <Rocket className="h-4 w-4" />
+            <span>デプロイ</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setProjectSheetOpen(true)}
+            className="flex flex-col items-center gap-1 py-2 text-slate-300 active:bg-slate-800"
+          >
+            <FolderKanban className="h-4 w-4" />
+            <span>プロジェクト</span>
+          </button>
+        </nav>
       )}
-
-      <nav className="grid shrink-0 grid-cols-5 border-t border-slate-800 bg-slate-900 pb-[env(safe-area-inset-bottom)] text-[11px] font-medium">
-        <button
-          type="button"
-          disabled={!activeProject}
-          onClick={() => setFileSheetOpen(true)}
-          className="flex flex-col items-center gap-1 py-2 text-slate-300 active:bg-slate-800 disabled:opacity-35"
-        >
-          <FileCode2 className="h-4 w-4" />
-          <span>ファイル</span>
-        </button>
-
-        <button
-          type="button"
-          disabled={!activeProject || !auth.authenticated || !online || syncing}
-          onClick={() => {
-            if (
-              dirty &&
-              !window.confirm(
-                '未 Push のローカル変更があります。リモートの内容で上書きしますか？',
-              )
-            ) {
-              return;
-            }
-            void pullActiveProject();
-          }}
-          className="flex flex-col items-center gap-1 py-2 text-slate-300 active:bg-slate-800 disabled:opacity-35"
-        >
-          <ArrowDownToLine className="h-4 w-4" />
-          <span>Pull</span>
-        </button>
-
-        <button
-          type="button"
-          disabled={!activeProject || !auth.authenticated || !online || syncing}
-          onClick={() => {
-            if (
-              !window.confirm(
-                `「${activeProject?.title}」の全ファイルを GAS へ Push しますか？`,
-              )
-            ) {
-              return;
-            }
-            void pushActiveProject();
-          }}
-          className="relative flex flex-col items-center gap-1 py-2 text-slate-300 active:bg-slate-800 disabled:opacity-35"
-        >
-          <ArrowUpFromLine className="h-4 w-4" />
-          <span>Push</span>
-          {dirty && (
-            <span className="absolute top-1.5 right-6 h-2 w-2 rounded-full bg-amber-400" />
-          )}
-        </button>
-
-        <button
-          type="button"
-          disabled={!activeProject}
-          onClick={() => setDeploySheetOpen(true)}
-          className="flex flex-col items-center gap-1 py-2 text-slate-300 active:bg-slate-800 disabled:opacity-35"
-        >
-          <Rocket className="h-4 w-4" />
-          <span>デプロイ</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setProjectSheetOpen(true)}
-          className="flex flex-col items-center gap-1 py-2 text-slate-300 active:bg-slate-800"
-        >
-          <FolderKanban className="h-4 w-4" />
-          <span>プロジェクト</span>
-        </button>
-      </nav>
 
       <ProjectSheet
         open={projectSheetOpen}

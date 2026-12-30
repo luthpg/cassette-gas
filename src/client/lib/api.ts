@@ -1,9 +1,11 @@
 import type {
   AuthStatus,
   DriveScriptItem,
+  GasDeploymentRaw,
   GasDeploymentsResponse,
   GasProjectContentResponse,
   GasProjectMeta,
+  GasVersionResponse,
   LocalGasFile,
 } from '../../shared/types.ts';
 
@@ -129,5 +131,67 @@ export function listGasDeployments(
 ): Promise<GasDeploymentsResponse> {
   return requestJson<GasDeploymentsResponse>(
     `/api/gas/projects/${encodeURIComponent(scriptId)}/deployments`,
+  );
+}
+
+export function createGasVersion(
+  scriptId: string,
+  description?: string,
+): Promise<GasVersionResponse> {
+  return requestJson<GasVersionResponse>(
+    `/api/gas/projects/${encodeURIComponent(scriptId)}/versions`,
+    {
+      method: 'POST',
+      body: JSON.stringify(
+        description?.trim() ? { description: description.trim() } : {},
+      ),
+    },
+  );
+}
+
+export function createGasDeployment(
+  scriptId: string,
+  params: {
+    versionNumber: number;
+    description?: string;
+    manifestFileName?: string;
+  },
+): Promise<GasDeploymentRaw> {
+  return requestJson<GasDeploymentRaw>(
+    `/api/gas/projects/${encodeURIComponent(scriptId)}/deployments`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        versionNumber: params.versionNumber,
+        manifestFileName: params.manifestFileName ?? 'appsscript',
+        ...(params.description?.trim()
+          ? { description: params.description.trim() }
+          : {}),
+      }),
+    },
+  );
+}
+
+export function updateGasDeployment(
+  scriptId: string,
+  deploymentId: string,
+  params: {
+    versionNumber: number;
+    description?: string;
+    manifestFileName?: string;
+  },
+): Promise<GasDeploymentRaw> {
+  return requestJson<GasDeploymentRaw>(
+    `/api/gas/projects/${encodeURIComponent(scriptId)}/deployments/${encodeURIComponent(deploymentId)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        versionNumber: params.versionNumber,
+        manifestFileName: params.manifestFileName ?? 'appsscript',
+        ...(params.description?.trim()
+          ? { description: params.description.trim() }
+          : {}),
+      }),
+    },
   );
 }

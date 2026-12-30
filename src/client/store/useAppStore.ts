@@ -1,18 +1,22 @@
 import { create } from 'zustand';
 import type {
   AuthStatus,
+  DeploymentInfo,
   GasFileType,
   LocalGasFile,
   LocalProject,
 } from '../../shared/types.ts';
 import {
   ApiError,
+  createGasDeployment,
   createGasProject,
+  createGasVersion,
   getAuthMe,
   getGasProjectContent,
   getGasProjectMeta,
   listGasDeployments,
   logoutApi,
+  updateGasDeployment,
   updateGasProjectContent,
 } from '../lib/api.ts';
 import { deleteProject, getAllProjects, putProject } from '../lib/db.ts';
@@ -93,6 +97,13 @@ interface AppState {
   ) => Promise<boolean>;
   pullActiveProject: () => Promise<boolean>;
   pushActiveProject: () => Promise<boolean>;
+  refreshDeployments: () => Promise<boolean>;
+  setDefaultDeploymentId: (deploymentId: string | undefined) => Promise<void>;
+  createDeployment: (description: string) => Promise<DeploymentInfo | null>;
+  updateDeployment: (
+    deploymentId: string,
+    description: string,
+  ) => Promise<DeploymentInfo | null>;
   updateFileSource: (fileKey: string, source: string) => Promise<void>;
   addFile: (
     name: string,
@@ -529,6 +540,351 @@ export const useAppStore = create<AppState>((set, get) => ({
         toast: { type: 'error', message, actionUrl },
       }));
       return false;
+    }
+  },
+
+  refreshDeployments: async () => {
+    const { activeScriptId, projects } = get();
+    const current = projects.find((p) => p.scriptId === activeScriptId);
+    if (!current) {
+      return false;
+    }
+
+    const targetScriptId = current.scriptId;
+    set({ syncing: true, toast: null });
+    try {
+      const deploymentsRes = await listGasDeployments(targetScriptId);
+      const parsed = parseDeployments(deploymentsRes.deployments);
+
+      const latestProject = get().projects.find(
+        (p) => p.scriptId === targetScriptId,
+      );
+      if (!latestProject) {
+        set({ syncing: false });
+        return false;
+      }
+
+      const validDefaultId =
+        latestProject.defaultDeploymentId &&
+        (Boolean(deploymentsRes.nextPageToken) ||
+          parsed.deployments.some(
+            (d) =>
+              d.deploymentId === latestProject.defaultDeploymentId &&
+              d.versionNumber !== undefined,
+          ))
+          ? latestProject.defaultDeploymentId
+          : undefined;
+
+      const deployPatch = {
+        ...parsed,
+        defaultDeploymentId: validDefaultId,
+      };
+      set((state) => ({
+        projects: state.projects.map((p) =>
+          p.scriptId === targetScriptId ? { ...p, ...deployPatch } : p,
+        ),
+      }));
+      const persistedTarget = get().projects.find(
+        (p) => p.scriptId === targetScriptId,
+      );
+      if (persistedTarget) {
+        try {
+          await putProject(persistedTarget);
+        } catch (persistErr) {
+          const { message, actionUrl } = formatError(persistErr);
+          set({
+            syncing: false,
+            toast: {
+              type: 'error',
+              message: `デプロイ一覧は更新しましたが、ローカル保存に失敗しました: ${message}`,
+              actionUrl,
+            },
+          });
+          return true;
+        }
+      }
+      set({ syncing: false });
+      return true;
+    } catch (err) {
+      const { message, actionUrl } = formatError(err);
+      set((state) => ({
+        auth: isUnauthorizedError(err) ? { authenticated: false } : state.auth,
+        syncing: false,
+        toast: { type: 'error', message, actionUrl },
+      }));
+      return false;
+    }
+  },
+
+  setDefaultDeploymentId: async (deploymentId) => {
+    const { activeScriptId, projects } = get();
+    const current = projects.find((p) => p.scriptId === activeScriptId);
+    if (!current) {
+      return;
+    }
+
+    if (deploymentId !== undefined) {
+      const target = current.deployments.find(
+        (d) => d.deploymentId === deploymentId,
+      );
+      if (!target || target.versionNumber === undefined) {
+        set({
+          toast: {
+            type: 'error',
+            message: '@HEAD は既定の更新先デプロイに指定できません。',
+          },
+        });
+        return;
+      }
+    }
+
+    const targetScriptId = current.scriptId;
+    set((state) => ({
+      projects: state.projects.map((p) =>
+        p.scriptId === targetScriptId
+          ? { ...p, defaultDeploymentId: deploymentId }
+          : p,
+      ),
+    }));
+    const latest = get().projects.find((p) => p.scriptId === targetScriptId);
+    if (!latest) {
+      return;
+    }
+    try {
+      await putProject(latest);
+    } catch (err) {
+      const { message, actionUrl } = formatError(err);
+      set({
+        toast: {
+          type: 'error',
+          message: `既定デプロイの保存に失敗しました: ${message}`,
+          actionUrl,
+        },
+      });
+    }
+  },
+
+  createDeployment: async (rawDescription) => {
+    const { activeScriptId, projects } = get();
+    const current = projects.find((p) => p.scriptId === activeScriptId);
+    if (!current) {
+      return null;
+    }
+
+    const targetScriptId = current.scriptId;
+    const description = rawDescription.trim();
+    let createdVersionNumber: number | null = null;
+    set({ syncing: true, toast: null });
+    try {
+      const version = await createGasVersion(targetScriptId, description);
+      createdVersionNumber = version.versionNumber;
+      const createdRaw = await createGasDeployment(targetScriptId, {
+        versionNumber: version.versionNumber,
+        description,
+      });
+
+      const parsedCreated = parseDeployments([createdRaw]).deployments[0];
+      const deploymentsRes = await listGasDeployments(targetScriptId).catch(
+        () => ({ deployments: undefined }),
+      );
+      const parsedList = deploymentsRes.deployments
+        ? parseDeployments(deploymentsRes.deployments)
+        : null;
+
+      const latestProject = get().projects.find(
+        (p) => p.scriptId === targetScriptId,
+      );
+      if (!latestProject) {
+        set({
+          syncing: false,
+          toast: {
+            type: 'info',
+            message: `v${version.versionNumber} で新規デプロイを作成しました。`,
+          },
+        });
+        return parsedCreated ?? null;
+      }
+
+      const nextDefaultId =
+        parsedCreated?.deploymentId ?? latestProject.defaultDeploymentId;
+      set((state) => ({
+        projects: state.projects.map((p) => {
+          if (p.scriptId !== targetScriptId) {
+            return p;
+          }
+          return {
+            ...p,
+            ...(parsedList ?? {
+              deployments: parsedCreated
+                ? [...p.deployments, parsedCreated]
+                : p.deployments,
+            }),
+            defaultDeploymentId: nextDefaultId,
+          };
+        }),
+      }));
+
+      const persistedTarget = get().projects.find(
+        (p) => p.scriptId === targetScriptId,
+      );
+      if (persistedTarget) {
+        try {
+          await putProject(persistedTarget);
+        } catch (persistErr) {
+          const { message, actionUrl } = formatError(persistErr);
+          set({
+            syncing: false,
+            toast: {
+              type: 'error',
+              message: `v${version.versionNumber} で新規デプロイを作成しましたが、ローカル保存に失敗しました: ${message}`,
+              actionUrl,
+            },
+          });
+          return parsedCreated ?? null;
+        }
+      }
+      set({
+        syncing: false,
+        toast: {
+          type: 'info',
+          message: `v${version.versionNumber} で新規デプロイを作成しました。`,
+        },
+      });
+      return parsedCreated ?? null;
+    } catch (err) {
+      const { message, actionUrl } = formatError(err);
+      const fullMessage =
+        createdVersionNumber !== null
+          ? `バージョン v${createdVersionNumber} は作成済みですが、新規デプロイの作成に失敗しました: ${message}`
+          : message;
+      set((state) => ({
+        auth: isUnauthorizedError(err) ? { authenticated: false } : state.auth,
+        syncing: false,
+        toast: { type: 'error', message: fullMessage, actionUrl },
+      }));
+      return null;
+    }
+  },
+
+  updateDeployment: async (deploymentId, rawDescription) => {
+    const { activeScriptId, projects } = get();
+    const current = projects.find((p) => p.scriptId === activeScriptId);
+    if (!current) {
+      return null;
+    }
+
+    const existingTarget = current.deployments.find(
+      (d) => d.deploymentId === deploymentId,
+    );
+    if (
+      deploymentId === current.headDeploymentId ||
+      (existingTarget && existingTarget.versionNumber === undefined)
+    ) {
+      set({
+        toast: {
+          type: 'error',
+          message: '@HEAD デプロイは読み取り専用のため更新できません。',
+        },
+      });
+      return null;
+    }
+
+    const targetScriptId = current.scriptId;
+    const description = rawDescription.trim();
+    let createdVersionNumber: number | null = null;
+    set({ syncing: true, toast: null });
+    try {
+      const version = await createGasVersion(targetScriptId, description);
+      createdVersionNumber = version.versionNumber;
+      const updatedRaw = await updateGasDeployment(
+        targetScriptId,
+        deploymentId,
+        {
+          versionNumber: version.versionNumber,
+          description,
+        },
+      );
+
+      const parsedUpdated = parseDeployments([updatedRaw]).deployments[0];
+      const deploymentsRes = await listGasDeployments(targetScriptId).catch(
+        () => ({ deployments: undefined }),
+      );
+      const parsedList = deploymentsRes.deployments
+        ? parseDeployments(deploymentsRes.deployments)
+        : null;
+
+      const latestProject = get().projects.find(
+        (p) => p.scriptId === targetScriptId,
+      );
+      if (!latestProject) {
+        set({
+          syncing: false,
+          toast: {
+            type: 'info',
+            message: `デプロイを v${version.versionNumber} へ更新しました。`,
+          },
+        });
+        return parsedUpdated ?? null;
+      }
+
+      set((state) => ({
+        projects: state.projects.map((p) => {
+          if (p.scriptId !== targetScriptId) {
+            return p;
+          }
+          return {
+            ...p,
+            ...(parsedList ?? {
+              deployments: parsedUpdated
+                ? p.deployments.map((d) =>
+                    d.deploymentId === deploymentId ? parsedUpdated : d,
+                  )
+                : p.deployments,
+            }),
+            defaultDeploymentId: deploymentId,
+          };
+        }),
+      }));
+
+      const persistedTarget = get().projects.find(
+        (p) => p.scriptId === targetScriptId,
+      );
+      if (persistedTarget) {
+        try {
+          await putProject(persistedTarget);
+        } catch (persistErr) {
+          const { message, actionUrl } = formatError(persistErr);
+          set({
+            syncing: false,
+            toast: {
+              type: 'error',
+              message: `デプロイを v${version.versionNumber} へ更新しましたが、ローカル保存に失敗しました: ${message}`,
+              actionUrl,
+            },
+          });
+          return parsedUpdated ?? null;
+        }
+      }
+      set({
+        syncing: false,
+        toast: {
+          type: 'info',
+          message: `デプロイを v${version.versionNumber} へ更新しました。`,
+        },
+      });
+      return parsedUpdated ?? null;
+    } catch (err) {
+      const { message, actionUrl } = formatError(err);
+      const fullMessage =
+        createdVersionNumber !== null
+          ? `バージョン v${createdVersionNumber} は作成済みですが、デプロイの更新に失敗しました: ${message}`
+          : message;
+      set((state) => ({
+        auth: isUnauthorizedError(err) ? { authenticated: false } : state.auth,
+        syncing: false,
+        toast: { type: 'error', message: fullMessage, actionUrl },
+      }));
+      return null;
     }
   },
 

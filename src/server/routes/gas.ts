@@ -221,3 +221,226 @@ gasRoutes.get('/projects/:scriptId/deployments', async (c) => {
     `${SCRIPT_API_BASE}/projects/${scriptId}/deployments`,
   );
 });
+
+gasRoutes.post('/projects/:scriptId/versions', async (c) => {
+  const scriptId = encodeURIComponent(c.req.param('scriptId'));
+  let rawBody: unknown = {};
+  const rawText = await c.req.text();
+  if (rawText.trim()) {
+    try {
+      rawBody = JSON.parse(rawText);
+    } catch {
+      return c.json(
+        { error: 'BAD_REQUEST', message: 'リクエスト形式が不正です。' },
+        400,
+      );
+    }
+  }
+
+  if (
+    typeof rawBody !== 'object' ||
+    rawBody === null ||
+    Array.isArray(rawBody)
+  ) {
+    return c.json(
+      { error: 'BAD_REQUEST', message: 'リクエスト形式が不正です。' },
+      400,
+    );
+  }
+
+  const body = rawBody as { description?: unknown };
+  if (body.description !== undefined && typeof body.description !== 'string') {
+    return c.json(
+      { error: 'BAD_REQUEST', message: 'description の形式が不正です。' },
+      400,
+    );
+  }
+
+  const payload: { description?: string } = {};
+  if (typeof body.description === 'string' && body.description.trim()) {
+    payload.description = body.description.trim();
+  }
+
+  return proxyGoogleApi(c, `${SCRIPT_API_BASE}/projects/${scriptId}/versions`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+});
+
+gasRoutes.post('/projects/:scriptId/deployments', async (c) => {
+  const rawScriptId = c.req.param('scriptId');
+  const scriptId = encodeURIComponent(rawScriptId);
+  let rawBody: unknown;
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return c.json(
+      { error: 'BAD_REQUEST', message: 'リクエスト形式が不正です。' },
+      400,
+    );
+  }
+
+  if (
+    typeof rawBody !== 'object' ||
+    rawBody === null ||
+    Array.isArray(rawBody)
+  ) {
+    return c.json(
+      { error: 'BAD_REQUEST', message: 'リクエスト形式が不正です。' },
+      400,
+    );
+  }
+
+  const body = rawBody as {
+    versionNumber?: unknown;
+    manifestFileName?: unknown;
+    description?: unknown;
+  };
+  if (
+    typeof body.versionNumber !== 'number' ||
+    !Number.isInteger(body.versionNumber) ||
+    body.versionNumber < 1
+  ) {
+    return c.json(
+      {
+        error: 'BAD_REQUEST',
+        message: '有効な versionNumber を指定してください。',
+      },
+      400,
+    );
+  }
+  if (
+    body.manifestFileName !== undefined &&
+    (typeof body.manifestFileName !== 'string' || !body.manifestFileName.trim())
+  ) {
+    return c.json(
+      {
+        error: 'BAD_REQUEST',
+        message: 'manifestFileName の形式が不正です。',
+      },
+      400,
+    );
+  }
+  if (body.description !== undefined && typeof body.description !== 'string') {
+    return c.json(
+      { error: 'BAD_REQUEST', message: 'description の形式が不正です。' },
+      400,
+    );
+  }
+
+  const payload: {
+    scriptId: string;
+    versionNumber: number;
+    manifestFileName: string;
+    description?: string;
+  } = {
+    scriptId: rawScriptId,
+    versionNumber: body.versionNumber,
+    manifestFileName:
+      typeof body.manifestFileName === 'string'
+        ? body.manifestFileName.trim()
+        : 'appsscript',
+  };
+  if (typeof body.description === 'string' && body.description.trim()) {
+    payload.description = body.description.trim();
+  }
+
+  return proxyGoogleApi(
+    c,
+    `${SCRIPT_API_BASE}/projects/${scriptId}/deployments`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+});
+
+gasRoutes.put('/projects/:scriptId/deployments/:deploymentId', async (c) => {
+  const rawScriptId = c.req.param('scriptId');
+  const scriptId = encodeURIComponent(rawScriptId);
+  const deploymentId = encodeURIComponent(c.req.param('deploymentId'));
+
+  let rawBody: unknown;
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return c.json(
+      { error: 'BAD_REQUEST', message: 'リクエスト形式が不正です。' },
+      400,
+    );
+  }
+
+  if (
+    typeof rawBody !== 'object' ||
+    rawBody === null ||
+    Array.isArray(rawBody)
+  ) {
+    return c.json(
+      { error: 'BAD_REQUEST', message: 'リクエスト形式が不正です。' },
+      400,
+    );
+  }
+
+  const body = rawBody as {
+    versionNumber?: unknown;
+    manifestFileName?: unknown;
+    description?: unknown;
+  };
+  if (
+    typeof body.versionNumber !== 'number' ||
+    !Number.isInteger(body.versionNumber) ||
+    body.versionNumber < 1
+  ) {
+    return c.json(
+      {
+        error: 'BAD_REQUEST',
+        message: '有効な versionNumber を指定してください。',
+      },
+      400,
+    );
+  }
+  if (
+    body.manifestFileName !== undefined &&
+    (typeof body.manifestFileName !== 'string' || !body.manifestFileName.trim())
+  ) {
+    return c.json(
+      {
+        error: 'BAD_REQUEST',
+        message: 'manifestFileName の形式が不正です。',
+      },
+      400,
+    );
+  }
+  if (body.description !== undefined && typeof body.description !== 'string') {
+    return c.json(
+      { error: 'BAD_REQUEST', message: 'description の形式が不正です。' },
+      400,
+    );
+  }
+
+  const deploymentConfig: {
+    scriptId: string;
+    versionNumber: number;
+    manifestFileName: string;
+    description?: string;
+  } = {
+    scriptId: rawScriptId,
+    versionNumber: body.versionNumber,
+    manifestFileName:
+      typeof body.manifestFileName === 'string'
+        ? body.manifestFileName.trim()
+        : 'appsscript',
+  };
+  if (typeof body.description === 'string' && body.description.trim()) {
+    deploymentConfig.description = body.description.trim();
+  }
+
+  return proxyGoogleApi(
+    c,
+    `${SCRIPT_API_BASE}/projects/${scriptId}/deployments/${deploymentId}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ deploymentConfig }),
+    },
+  );
+});

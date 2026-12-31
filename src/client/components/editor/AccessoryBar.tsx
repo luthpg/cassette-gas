@@ -41,10 +41,8 @@ export function AccessoryBar({
     <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-slate-800 bg-slate-900/95 px-2 py-1.5 no-scrollbar">
       <button
         type="button"
-        onPointerDown={(e) => {
-          e.preventDefault();
-          editorRef.current?.openSearch();
-        }}
+        onPointerDown={(e) => e.preventDefault()}
+        onClick={() => editorRef.current?.openSearch()}
         className="flex shrink-0 items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs font-medium text-slate-200 active:bg-sky-600"
         aria-label="検索・置換"
       >
@@ -54,10 +52,8 @@ export function AccessoryBar({
 
       <button
         type="button"
-        onPointerDown={(e) => {
-          e.preventDefault();
-          onFormat();
-        }}
+        onPointerDown={(e) => e.preventDefault()}
+        onClick={() => onFormat()}
         className="flex shrink-0 items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs font-medium text-slate-200 active:bg-sky-600"
         aria-label="コードを整形"
       >
@@ -67,10 +63,8 @@ export function AccessoryBar({
 
       <button
         type="button"
-        onPointerDown={(e) => {
-          e.preventDefault();
-          onToggleLineWrapping();
-        }}
+        onPointerDown={(e) => e.preventDefault()}
+        onClick={() => onToggleLineWrapping()}
         className={`flex shrink-0 items-center gap-1 rounded-md border px-2 py-1.5 text-xs font-medium active:bg-sky-600 ${
           lineWrapping
             ? 'border-sky-600/60 bg-sky-950/70 text-sky-300'
@@ -89,8 +83,8 @@ export function AccessoryBar({
         <button
           key={item.label}
           type="button"
-          onPointerDown={(e) => {
-            e.preventDefault();
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={() => {
             if (editorRef.current) {
               item.action(editorRef.current);
             }

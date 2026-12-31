@@ -78,7 +78,9 @@ export function App() {
     }
 
     const update = () => {
-      const keyboardOpen = window.innerHeight - vv.height > 120;
+      const scale = vv.scale ?? 1;
+      const keyboardOpen =
+        scale <= 1.05 && window.innerHeight - vv.height > 120;
       setViewportStyle({
         height: `${Math.round(vv.height)}px`,
         top: `${Math.round(vv.offsetTop)}px`,

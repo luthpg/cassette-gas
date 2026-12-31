@@ -26,7 +26,8 @@ export interface GasCompletionsData {
 
 interface ChainSegment {
   name: string;
-  indexed: boolean;
+  indexDepth: number;
+  called: boolean;
 }
 
 export interface LocalSymbolInfo {
@@ -34,6 +35,16 @@ export interface LocalSymbolInfo {
   kind: 'variable' | 'function';
   type?: string;
 }
+
+const JS_CALL_RETURN_TYPES: Record<string, string> = {
+  String: 'JS.String',
+  Number: 'JS.Number',
+  Boolean: 'boolean',
+  Array: 'any[]',
+  Object: 'JS.Object',
+  Date: 'JS.String',
+  RegExp: 'JS.RegExp',
+};
 
 const GAS_TRIGGER_COMPLETIONS: Completion[] = [
   { label: 'doGet', type: 'function', detail: 'Web App GET', info: 'doGet(e)' },
@@ -83,15 +94,23 @@ export function loadGasCompletions(): Promise<GasCompletionsData | null> {
   return cachedDataPromise;
 }
 
+function ownGet<T>(record: Record<string, T>, key: string): T | undefined {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
 function shortTypeName(typeKey: string | undefined): string | undefined {
   if (!typeKey) {
     return undefined;
   }
-  const isArray = typeKey.endsWith('[]');
-  const base = isArray ? typeKey.slice(0, -2) : typeKey;
+  let base = typeKey;
+  let arraySuffix = '';
+  while (base.endsWith('[]')) {
+    base = base.slice(0, -2);
+    arraySuffix += '[]';
+  }
   const dotIdx = base.lastIndexOf('.');
   const short = dotIdx >= 0 ? base.slice(dotIdx + 1) : base;
-  return isArray ? `${short}[]` : short;
+  return `${short}${arraySuffix}`;
 }
 
 function normalizeRuntimeType(typeKey: string): string {
@@ -125,10 +144,10 @@ function getMembersForType(
   data: GasCompletionsData,
 ): MemberDef[] | undefined {
   if (typeKey.endsWith('[]')) {
-    return JS_BUILTIN_TYPES['JS.Array'];
+    return ownGet(JS_BUILTIN_TYPES, 'JS.Array');
   }
   const normalized = normalizeRuntimeType(typeKey);
-  return data.types[normalized] ?? JS_BUILTIN_TYPES[normalized];
+  return ownGet(data.types, normalized) ?? ownGet(JS_BUILTIN_TYPES, normalized);
 }
 
 function resolveMemberReturnType(
@@ -232,9 +251,45 @@ function skipBalancedBackward(
   return depth === 0 ? i : -1;
 }
 
+function skipBalancedForward(
+  text: string,
+  startIdx: number,
+  openCh: string,
+  closeCh: string,
+): number {
+  let depth = 0;
+  let quote: '"' | "'" | '`' | null = null;
+  for (let i = startIdx; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === openCh) {
+      depth++;
+    } else if (ch === closeCh) {
+      depth--;
+      if (depth === 0) {
+        return i;
+      }
+    }
+  }
+  return -1;
+}
+
 /**
  * Parse a member access chain ending at `endIdx` (without trailing `.prefix`).
- * Supports calls `foo(...)` and array indexing `arr[0]`.
+ * Supports calls `foo(...)` and multi-dimensional array indexing `arr[0][1]`.
  */
 function parseChainSegmentsBackward(
   text: string,
@@ -244,14 +299,13 @@ function parseChainSegmentsBackward(
   const reversedSegments: ChainSegment[] = [];
 
   while (i > 0) {
-    let indexed = false;
+    let indexDepth = 0;
+    let called = false;
 
-    // Skip whitespace around chained calls
     while (i > 0 && (text[i - 1] === ' ' || text[i - 1] === '\t')) {
       i--;
     }
 
-    // Handle trailing `[...]` indexing and `(...)` calls (in any order, e.g. `search()[0]`)
     let progressed = true;
     while (progressed && i > 0) {
       progressed = false;
@@ -263,7 +317,7 @@ function parseChainSegmentsBackward(
             : null;
         }
         i = nextIdx;
-        indexed = true;
+        indexDepth++;
         progressed = true;
       } else if (text[i - 1] === ')') {
         const nextIdx = skipBalancedBackward(text, i, '(', ')');
@@ -273,6 +327,7 @@ function parseChainSegmentsBackward(
             : null;
         }
         i = nextIdx;
+        called = true;
         progressed = true;
       }
     }
@@ -285,9 +340,8 @@ function parseChainSegmentsBackward(
     if (!seg || !isIdentStart(seg[0])) {
       break;
     }
-    reversedSegments.push({ name: seg, indexed });
+    reversedSegments.push({ name: seg, indexDepth, called });
 
-    // Skip optional whitespace before `.`
     let dotIdx = i;
     while (
       dotIdx > 0 &&
@@ -297,7 +351,6 @@ function parseChainSegmentsBackward(
     }
     if (dotIdx > 0 && text[dotIdx - 1] === '.') {
       i = dotIdx - 1;
-      // Support optional chaining `?.`
       if (i > 0 && text[i - 1] === '?') {
         i--;
       }
@@ -312,9 +365,11 @@ function parseChainSegmentsBackward(
 /**
  * Parse a trailing member chain right before the cursor using a linear backward scan.
  */
-function parseMemberChain(
-  lineBeforeCursor: string,
-): { segments: ChainSegment[]; prefix: string } | null {
+function parseMemberChain(lineBeforeCursor: string): {
+  segments: ChainSegment[] | null;
+  prefix: string;
+  receiverText: string;
+} | null {
   const text =
     lineBeforeCursor.length > MAX_CHAIN_SCAN_LEN
       ? lineBeforeCursor.slice(-MAX_CHAIN_SCAN_LEN)
@@ -335,34 +390,53 @@ function parseMemberChain(
     i--; // consume optional chaining '?'
   }
 
+  const receiverText = text.slice(0, i).trim();
   const segments = parseChainSegmentsBackward(text, i);
-  if (!segments) {
+  if (!segments && !receiverText) {
     return null;
   }
-  return { segments, prefix };
+  return { segments, prefix, receiverText };
+}
+
+function peelArrayDimensions(
+  typeKey: string,
+  count: number,
+): string | undefined {
+  let current = typeKey;
+  for (let i = 0; i < count; i++) {
+    if (!current.endsWith('[]')) {
+      return undefined;
+    }
+    current = current.slice(0, -2);
+  }
+  return current;
 }
 
 function resolveTypeName(
   rawName: string,
   data: GasCompletionsData,
 ): string | undefined {
-  const trimmed = rawName.trim();
+  const trimmed = rawName.trim().replace(/^GoogleAppsScript\./, '');
   if (!trimmed) {
     return undefined;
   }
-  const isArray = trimmed.endsWith('[]');
-  const base = isArray ? trimmed.slice(0, -2).trim() : trimmed;
-  const suffix = isArray ? '[]' : '';
+  let base = trimmed;
+  let suffix = '';
+  while (base.endsWith('[]')) {
+    base = base.slice(0, -2).trim();
+    suffix += '[]';
+  }
 
-  if (data.types[base] || JS_BUILTIN_TYPES[base]) {
+  if (ownGet(data.types, base) || ownGet(JS_BUILTIN_TYPES, base)) {
     return `${base}${suffix}`;
   }
   const normalized = normalizeRuntimeType(base);
-  if (JS_BUILTIN_TYPES[normalized]) {
+  if (ownGet(JS_BUILTIN_TYPES, normalized)) {
     return `${normalized}${suffix}`;
   }
-  if (data.globals[base]) {
-    return `${data.globals[base]}${suffix}`;
+  const globalType = ownGet(data.globals, base);
+  if (globalType) {
+    return `${globalType}${suffix}`;
   }
 
   // Match by short name against data.types (e.g. "Spreadsheet" -> "Spreadsheet.Spreadsheet")
@@ -375,32 +449,12 @@ function resolveTypeName(
   return undefined;
 }
 
-function resolveChainType(
-  segments: ChainSegment[],
+function resolveChainFromBaseType(
+  baseType: string,
+  rest: ChainSegment[],
   data: GasCompletionsData,
-  localSymbols: Map<string, LocalSymbolInfo>,
 ): string | undefined {
-  if (segments.length === 0) {
-    return undefined;
-  }
-
-  const [root, ...rest] = segments;
-  let currentType: string | undefined =
-    localSymbols.get(root.name)?.type ??
-    data.globals[root.name] ??
-    JS_GLOBAL_TYPES[root.name];
-
-  if (!currentType) {
-    return undefined;
-  }
-
-  if (root.indexed) {
-    if (!currentType.endsWith('[]')) {
-      return undefined;
-    }
-    currentType = currentType.slice(0, -2);
-  }
-
+  let currentType: string | undefined = baseType;
   for (const seg of rest) {
     const members = getMembersForType(currentType, data);
     if (!members) {
@@ -414,16 +468,114 @@ function resolveChainType(
     if (!nextType) {
       return undefined;
     }
-    currentType = nextType;
-    if (seg.indexed) {
-      if (!currentType.endsWith('[]')) {
-        return undefined;
-      }
-      currentType = currentType.slice(0, -2);
+    currentType =
+      seg.indexDepth > 0
+        ? peelArrayDimensions(nextType, seg.indexDepth)
+        : nextType;
+    if (!currentType) {
+      return undefined;
+    }
+  }
+  return currentType;
+}
+
+function resolveChainType(
+  segments: ChainSegment[],
+  data: GasCompletionsData,
+  localSymbols: Map<string, LocalSymbolInfo>,
+): string | undefined {
+  if (segments.length === 0) {
+    return undefined;
+  }
+
+  const [root, ...rest] = segments;
+  let currentType: string | undefined = localSymbols.get(root.name)?.type;
+  if (!currentType) {
+    if (root.called) {
+      currentType = ownGet(JS_CALL_RETURN_TYPES, root.name);
+    }
+    if (!currentType) {
+      currentType =
+        ownGet(data.globals, root.name) ?? ownGet(JS_GLOBAL_TYPES, root.name);
     }
   }
 
-  return currentType;
+  if (!currentType) {
+    return undefined;
+  }
+
+  if (root.indexDepth > 0) {
+    currentType = peelArrayDimensions(currentType, root.indexDepth);
+    if (!currentType) {
+      return undefined;
+    }
+  }
+
+  return resolveChainFromBaseType(currentType, rest, data);
+}
+
+function parseLeadingLiteralOrConstructor(
+  expr: string,
+  data: GasCompletionsData,
+): { baseType: string; restIndex: number } | null {
+  // Quoted string / template literal
+  if (expr[0] === '"' || expr[0] === "'" || expr[0] === '`') {
+    const q = expr[0];
+    for (let i = 1; i < expr.length; i++) {
+      if (expr[i] === '\\') {
+        i++;
+        continue;
+      }
+      if (expr[i] === q) {
+        return { baseType: 'JS.String', restIndex: i + 1 };
+      }
+    }
+    return null;
+  }
+
+  // Array literal
+  if (expr[0] === '[') {
+    const end = skipBalancedForward(expr, 0, '[', ']');
+    return end >= 0 ? { baseType: 'any[]', restIndex: end + 1 } : null;
+  }
+
+  // Object literal
+  if (expr[0] === '{') {
+    const end = skipBalancedForward(expr, 0, '{', '}');
+    return end >= 0 ? { baseType: 'JS.Object', restIndex: end + 1 } : null;
+  }
+
+  // Numeric literal
+  const numMatch = /^\d+(?:\.\d+)?/.exec(expr);
+  if (numMatch) {
+    return { baseType: 'JS.Number', restIndex: numMatch[0].length };
+  }
+
+  // Regex literal
+  const regexMatch = /^\/(?:\\.|[^/\\\n])+\/[gimsuy]*/.exec(expr);
+  if (regexMatch) {
+    return { baseType: 'JS.RegExp', restIndex: regexMatch[0].length };
+  }
+
+  // Constructor call: `new Date(...)`, `new Map()`, etc.
+  const newMatch = /^new\s+([A-Za-z_$][\w$]*)\s*/.exec(expr);
+  if (newMatch) {
+    const resolved = resolveTypeName(newMatch[1], data);
+    if (!resolved) {
+      return null;
+    }
+    let restIndex = newMatch[0].length;
+    if (expr[restIndex] === '(') {
+      const endParen = skipBalancedForward(expr, restIndex, '(', ')');
+      if (endParen < 0) {
+        return null;
+      }
+      restIndex = endParen + 1;
+    }
+    return { baseType: resolved, restIndex };
+  }
+
+  return null;
 }
 
 function inferExpressionType(
@@ -439,26 +591,23 @@ function inferExpressionType(
     return undefined;
   }
 
-  // Literals & constructors
-  if (expr.startsWith('"') || expr.startsWith("'") || expr.startsWith('`')) {
-    return 'JS.String';
-  }
-  if (expr.startsWith('[')) {
-    return 'any[]';
-  }
-  if (expr.startsWith('{')) {
-    return 'JS.Object';
-  }
-  if (/^\d+(?:\.\d+)?$/.test(expr)) {
-    return 'JS.Number';
-  }
-  if (/^\/[^/\n]+\/[gimsuy]*$/.test(expr)) {
-    return 'JS.RegExp';
-  }
-
-  const newMatch = /^new\s+([A-Za-z_$][\w$]*)\b/.exec(expr);
-  if (newMatch) {
-    return resolveTypeName(newMatch[1], data);
+  // Handle literals & constructors (including chained methods like `"a,b".split(",")` or `new Date().toISOString()`)
+  const leading = parseLeadingLiteralOrConstructor(expr, data);
+  if (leading) {
+    const tail = expr.slice(leading.restIndex).trim();
+    if (!tail) {
+      return leading.baseType;
+    }
+    if (tail.startsWith('.') || tail.startsWith('?.')) {
+      const chainStart = tail.startsWith('?.') ? 2 : 1;
+      const tailChain = tail.slice(chainStart);
+      const segments = parseChainSegmentsBackward(tailChain, tailChain.length);
+      if (!segments) {
+        return undefined;
+      }
+      return resolveChainFromBaseType(leading.baseType, segments, data);
+    }
+    return undefined;
   }
 
   // Member chain expression (e.g. SpreadsheetApp.openById(""), ss.getActiveSheet(), threads[0])
@@ -467,6 +616,123 @@ function inferExpressionType(
     return undefined;
   }
   return resolveChainType(segments, data, localSymbols);
+}
+
+/**
+ * Mask line comments (`//...`), non-JSDoc block comments (`/*...*\/`),
+ * and multi-line template literal contents with spaces while preserving character offsets
+ * so regex-based symbol collection ignores declarations written inside comments or templates.
+ */
+function maskNonCodeForScan(source: string): string {
+  const chars = source.split('');
+  let i = 0;
+  let quote: '"' | "'" | null = null;
+  const templateStack: number[] = [];
+
+  while (i < chars.length) {
+    const ch = chars[i];
+    const next = chars[i + 1];
+
+    if (quote) {
+      if (ch === '\\') {
+        i += 2;
+        continue;
+      }
+      if (ch === quote || ch === '\n') {
+        quote = null;
+      }
+      i++;
+      continue;
+    }
+
+    const inTemplateChars =
+      templateStack.length > 0 &&
+      templateStack[templateStack.length - 1] === -1;
+
+    if (inTemplateChars) {
+      if (ch === '\\') {
+        if (chars[i] !== '\n') chars[i] = ' ';
+        if (i + 1 < chars.length && chars[i + 1] !== '\n') chars[i + 1] = ' ';
+        i += 2;
+        continue;
+      }
+      if (ch === '`') {
+        templateStack.pop();
+        i++;
+        continue;
+      }
+      if (ch === '$' && next === '{') {
+        templateStack[templateStack.length - 1] = 0;
+        i += 2;
+        continue;
+      }
+      if (ch !== '\n') {
+        chars[i] = ' ';
+      }
+      i++;
+      continue;
+    }
+
+    // Line comment
+    if (ch === '/' && next === '/') {
+      while (i < chars.length && chars[i] !== '\n') {
+        chars[i] = ' ';
+        i++;
+      }
+      continue;
+    }
+
+    // Block comment (keep JSDoc `/** ... */` intact for @param/@type extraction)
+    if (ch === '/' && next === '*') {
+      const isJsDoc = chars[i + 2] === '*' && chars[i + 3] !== '/';
+      i += 2;
+      while (i < chars.length) {
+        if (chars[i] === '*' && chars[i + 1] === '/') {
+          if (!isJsDoc) {
+            chars[i] = ' ';
+            chars[i + 1] = ' ';
+          }
+          i += 2;
+          break;
+        }
+        if (!isJsDoc && chars[i] !== '\n') {
+          chars[i] = ' ';
+        }
+        i++;
+      }
+      continue;
+    }
+
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      i++;
+      continue;
+    }
+
+    if (ch === '`') {
+      templateStack.push(-1);
+      i++;
+      continue;
+    }
+
+    const inTemplateExpr =
+      templateStack.length > 0 && templateStack[templateStack.length - 1] >= 0;
+    if (inTemplateExpr) {
+      if (ch === '{') {
+        templateStack[templateStack.length - 1]++;
+      } else if (ch === '}') {
+        if (templateStack[templateStack.length - 1] === 0) {
+          templateStack[templateStack.length - 1] = -1;
+        } else {
+          templateStack[templateStack.length - 1]--;
+        }
+      }
+    }
+
+    i++;
+  }
+
+  return chars.join('');
 }
 
 const MAX_DOC_SCAN_CHARS = 32_000;
@@ -480,10 +746,11 @@ export function collectLocalSymbols(
   data: GasCompletionsData,
 ): Map<string, LocalSymbolInfo> {
   const symbols = new Map<string, LocalSymbolInfo>();
-  const text =
+  const rawSlice =
     docText.length > MAX_DOC_SCAN_CHARS
       ? docText.slice(-MAX_DOC_SCAN_CHARS)
       : docText;
+  const text = maskNonCodeForScan(rawSlice);
 
   // 1. Collect JSDoc @param {Type} name annotations
   const jsdocParamRe = /@param\s+\{([^}]+)\}\s+([A-Za-z_$][\w$]*)/g;
@@ -515,11 +782,10 @@ export function collectLocalSymbols(
   }
 
   // 3. Scan statements sequentially so chained variable declarations propagate types
-  //    (e.g. const ss = SpreadsheetApp.openById(""); const sheet = ss.getActiveSheet();)
   const varDeclRe =
-    /(?:\/\*\*[\s\S]*?@type\s+\{([^}]+)\}[\s\S]*?\*\/\s*)?\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([^\n;]+)/g;
-  const forOfRe =
-    /\bfor\s*\(\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s+of\s+([^)\n]+)\)/g;
+    /(?:\/\*\*(?:(?!\*\/)[\s\S])*?@type\s+\{([^}]+)\}(?:(?!\*\/)[\s\S])*?\*\/\s*)?\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([^\n;]+)/g;
+  const forOfHeadRe =
+    /\bfor\s*\(\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s+of\s+/g;
   const arrayCbRe =
     /\.\s*(map|filter|forEach|find|findIndex|some|every|flatMap)\s*\(\s*(?:async\s+)?(?:\(\s*([A-Za-z_$][\w$]*)|([A-Za-z_$][\w$]*)\s*=>|function\s*\(\s*([A-Za-z_$][\w$]*))/g;
 
@@ -550,13 +816,25 @@ export function collectLocalSymbols(
       expr: m[3],
     });
   }
-  for (const m of text.matchAll(forOfRe)) {
-    events.push({
-      index: m.index ?? 0,
-      kind: 'forOf',
-      name: m[1],
-      iterable: m[2],
-    });
+  for (const m of text.matchAll(forOfHeadRe)) {
+    const matchIndex = m.index ?? 0;
+    const openParenIdx = text.indexOf('(', matchIndex);
+    if (openParenIdx < 0) {
+      continue;
+    }
+    const closeParenIdx = skipBalancedForward(text, openParenIdx, '(', ')');
+    if (closeParenIdx < 0) {
+      continue;
+    }
+    const iterableStart = matchIndex + m[0].length;
+    if (closeParenIdx > iterableStart) {
+      events.push({
+        index: matchIndex,
+        kind: 'forOf',
+        name: m[1],
+        iterable: text.slice(iterableStart, closeParenIdx).trim(),
+      });
+    }
   }
   for (const m of text.matchAll(arrayCbRe)) {
     const param = m[2] ?? m[3] ?? m[4];
@@ -629,7 +907,16 @@ export function resolveGasCompletions(
 
   const chain = parseMemberChain(lineBeforeCursor);
   if (chain) {
-    const resolvedType = resolveChainType(chain.segments, data, localSymbols);
+    let resolvedType = chain.segments
+      ? resolveChainType(chain.segments, data, localSymbols)
+      : undefined;
+    if (!resolvedType && chain.receiverText) {
+      const candidate = chain.receiverText.replace(
+        /^(?:(?:const|let|var)\s+[\w$]+\s*=|[\w$.[\]]+\s*=|return)\s+/,
+        '',
+      );
+      resolvedType = inferExpressionType(candidate, data, localSymbols);
+    }
     if (!resolvedType) {
       return null;
     }

@@ -134,4 +134,81 @@ describe('gas-completion', () => {
     expect(topRes?.options.some((o) => o.label === 'text')).toBe(true);
     expect(topRes?.options.some((o) => o.label === 'process')).toBe(true);
   });
+
+  it('safely handles Object.prototype property names without throwing', () => {
+    expect(() => resolveGasCompletions('constructor.', data)).not.toThrow();
+    expect(() => resolveGasCompletions('toString.', data)).not.toThrow();
+    expect(resolveGasCompletions('constructor.', data)).toBeNull();
+  });
+
+  it('resolves multi-dimensional array indexing, call expressions, and literal/constructor chains', () => {
+    const doc = [
+      'const sheet = SpreadsheetApp.getActiveSheet();',
+      'const values = sheet.getDataRange().getValues();',
+      'const cell = values[0][0];',
+      'const str = String(42);',
+      'const parts = "a,b".split(",");',
+      'const iso = new Date().toISOString();',
+      'cell.',
+    ].join('\n');
+
+    const strRes = resolveGasCompletions('str.', data, false, doc);
+    expect(strRes?.options.some((o) => o.label === 'trim')).toBe(true);
+    expect(strRes?.options.some((o) => o.label === 'fromCharCode')).toBe(false);
+
+    const staticStringRes = resolveGasCompletions('String.', data, false, doc);
+    expect(
+      staticStringRes?.options.some((o) => o.label === 'fromCharCode'),
+    ).toBe(true);
+
+    const partsRes = resolveGasCompletions('parts.', data, false, doc);
+    expect(partsRes?.options.some((o) => o.label === 'map')).toBe(true);
+
+    const isoRes = resolveGasCompletions('iso.', data, false, doc);
+    expect(isoRes?.options.some((o) => o.label === 'slice')).toBe(true);
+
+    const rowRes = resolveGasCompletions('values[0].', data, false, doc);
+    expect(rowRes?.options.some((o) => o.label === 'map')).toBe(true);
+
+    const literalChainRes = resolveGasCompletions(
+      '"a,b".split(",").',
+      data,
+      false,
+      doc,
+    );
+    expect(literalChainRes?.options.some((o) => o.label === 'map')).toBe(true);
+  });
+
+  it('handles GoogleAppsScript.* JSDoc names, for...of with call expressions, and ignores commented declarations', () => {
+    const doc = [
+      '// const SpreadsheetApp = "mock";',
+      '/** Regular doc comment */',
+      'const unrelated = 1;',
+      '/** @type {GoogleAppsScript.Spreadsheet.Spreadsheet} */',
+      'const book = getBook();',
+      'for (const thread of GmailApp.search("is:unread")) {',
+      '  thread.',
+      '}',
+    ].join('\n');
+
+    const bookRes = resolveGasCompletions('book.', data, false, doc);
+    expect(bookRes?.options.some((o) => o.label === 'getActiveSheet')).toBe(
+      true,
+    );
+
+    const threadRes = resolveGasCompletions('  thread.', data, false, doc);
+    expect(
+      threadRes?.options.some((o) => o.label === 'getFirstMessageSubject'),
+    ).toBe(true);
+
+    const ssRes = resolveGasCompletions('SpreadsheetApp.', data, false, doc);
+    expect(ssRes?.options.some((o) => o.label === 'openById')).toBe(true);
+  });
+
+  it('treats Map.entries() as JS.Iterator rather than an Array', () => {
+    const doc = ['const m = new Map();', 'const it = m.entries();'].join('\n');
+    const itRes = resolveGasCompletions('it.', data, false, doc);
+    expect(itRes?.options.some((o) => o.label === 'next')).toBe(true);
+    expect(itRes?.options.some((o) => o.label === 'push')).toBe(false);
+  });
 });

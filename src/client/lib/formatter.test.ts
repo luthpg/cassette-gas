@@ -71,4 +71,137 @@ describe('formatter', () => {
       );
     }
   });
+
+  it('preserves <script> and <style> bodies verbatim in HTML formatting', () => {
+    const input = [
+      '<html>',
+      '<head>',
+      '<style>',
+      '.btn { color: red; }',
+      '</style>',
+      '</head>',
+      '<body>',
+      '<script>',
+      'if (a < b) {',
+      '  const x = "<span>" + a;',
+      '}',
+      '</script>',
+      '<div>ok</div>',
+      '</body>',
+      '</html>',
+    ].join('\n');
+
+    const res = formatCode(input, 'HTML');
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.formatted).toBe(
+        [
+          '<html>',
+          '  <head>',
+          '    <style>',
+          '.btn { color: red; }',
+          '</style>',
+          '  </head>',
+          '  <body>',
+          '    <script>',
+          'if (a < b) {',
+          '  const x = "<span>" + a;',
+          '}',
+          '</script>',
+          '    <div>ok</div>',
+          '  </body>',
+          '</html>',
+          '',
+        ].join('\n'),
+      );
+    }
+  });
+
+  it('handles regex literals containing backticks and braces without corrupting following lines', () => {
+    const input = [
+      'function clean(s) {',
+      'const stripped = s.replace(/`/g, "").replace(/{/g, "");',
+      'const tpl = `hello \x24{stripped}`;',
+      'return tpl;',
+      '}',
+    ].join('\n');
+
+    const res = formatCode(input, 'SERVER_JS');
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.formatted).toBe(
+        [
+          'function clean(s) {',
+          '  const stripped = s.replace(/`/g, "").replace(/{/g, "");',
+          '  const tpl = `hello \x24{stripped}`;',
+          '  return tpl;',
+          '}',
+          '',
+        ].join('\n'),
+      );
+    }
+  });
+
+  it('handles nested template literals and updates depth on template closing line', () => {
+    const input = [
+      'function build(name) {',
+      'if (name) {',
+      'const html = `',
+      '  <div>\x24{`Hello \x24{name}`}</div>',
+      '`; }',
+      'return 1;',
+      '}',
+    ].join('\n');
+
+    const res = formatCode(input, 'SERVER_JS');
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.formatted).toBe(
+        [
+          'function build(name) {',
+          '  if (name) {',
+          '    const html = `',
+          '  <div>\x24{`Hello \x24{name}`}</div>',
+          '`; }',
+          '  return 1;',
+          '}',
+          '',
+        ].join('\n'),
+      );
+    }
+  });
+
+  it('preserves trailing whitespace on multiline template and textarea opening lines and handles backslash string continuation', () => {
+    const jsInput = [
+      'function demo() {',
+      'const tpl = `line1   ',
+      'line2`;',
+      'const s = "hello \\',
+      '{ not a brace }";',
+      'return tpl + s;',
+      '}',
+    ].join('\n');
+
+    const jsRes = formatCode(jsInput, 'SERVER_JS');
+    expect(jsRes.ok).toBe(true);
+    if (jsRes.ok) {
+      expect(jsRes.formatted).toContain('  const tpl = `line1   \n');
+      expect(jsRes.formatted).toContain('  return tpl + s;\n}');
+    }
+
+    const htmlInput = [
+      '<div>',
+      '<textarea>keep   ',
+      'next</textarea></div>',
+    ].join('\n');
+    const htmlRes = formatCode(htmlInput, 'HTML');
+    expect(htmlRes.ok).toBe(true);
+    if (htmlRes.ok) {
+      expect(htmlRes.formatted).toBe(
+        ['<div>', '  <textarea>keep   ', 'next</textarea></div>', ''].join(
+          '\n',
+        ),
+      );
+    }
+  });
 });

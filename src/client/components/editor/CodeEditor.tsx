@@ -81,7 +81,7 @@ function getLanguageExtension(fileType: GasFileType) {
 const mobileTheme = EditorView.theme({
   '&': {
     height: '100%',
-    fontSize: '14px',
+    fontSize: '16px',
     backgroundColor: '#020617',
   },
   '.cm-scroller': {

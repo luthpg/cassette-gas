@@ -276,5 +276,25 @@ describe('gas-completion', () => {
     const regexDoc = 'const re = /[)]/;\nre.';
     const regexRes = resolveGasCompletions('re.', data, false, regexDoc);
     expect(regexRes?.options.some((o) => o.label === 'test')).toBe(true);
+
+    const slashClassDoc = 'const re = /[a/b]\\/c/g;\nre.';
+    const slashClassRes = resolveGasCompletions(
+      're.',
+      data,
+      false,
+      slashClassDoc,
+    );
+    expect(slashClassRes?.options.some((o) => o.label === 'exec')).toBe(true);
+
+    const nonBacktrackingDoc = `const re = /${'[a]'.repeat(28)}'/;\nconst text = "ok";\ntext.`;
+    const nonBacktrackingRes = resolveGasCompletions(
+      'text.',
+      data,
+      false,
+      nonBacktrackingDoc,
+    );
+    expect(nonBacktrackingRes?.options.some((o) => o.label === 'trim')).toBe(
+      true,
+    );
   });
 });

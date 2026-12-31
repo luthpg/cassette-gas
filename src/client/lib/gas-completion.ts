@@ -563,7 +563,7 @@ function parseLeadingLiteralOrConstructor(
 
   // Regex literal
   const regexMatch =
-    /^\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n])+\/[dgimsuvy]*/.exec(expr);
+    /^\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^[/\\\n])+\/[dgimsuvy]*/.exec(expr);
   if (regexMatch) {
     return { baseType: 'JS.RegExp', restIndex: regexMatch[0].length };
   }

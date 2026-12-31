@@ -1,5 +1,7 @@
 import {
   autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
   completionKeymap,
   startCompletion,
 } from '@codemirror/autocomplete';
@@ -20,6 +22,12 @@ import {
   indentOnInput,
   syntaxHighlighting,
 } from '@codemirror/language';
+import {
+  highlightSelectionMatches,
+  openSearchPanel,
+  search,
+  searchKeymap,
+} from '@codemirror/search';
 import { Compartment, EditorState } from '@codemirror/state';
 import { oneDark } from '@codemirror/theme-one-dark';
 import {
@@ -31,6 +39,7 @@ import {
 } from '@codemirror/view';
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import type { GasFileType } from '../../../shared/types.ts';
+import { formatCode } from '../../lib/formatter.ts';
 import { gasCompletionSource } from '../../lib/gas-completion.ts';
 
 export interface CodeEditorHandle {
@@ -39,12 +48,15 @@ export interface CodeEditorHandle {
   runUndo: () => void;
   runRedo: () => void;
   triggerCompletion: () => void;
+  openSearch: () => void;
+  formatDocument: () => { ok: boolean; changed?: boolean; error?: string };
   focus: () => void;
 }
 
 interface CodeEditorProps {
   value: string;
   fileType: GasFileType;
+  lineWrapping?: boolean;
   onChange: (nextValue: string) => void;
 }
 
@@ -76,16 +88,78 @@ const mobileTheme = EditorView.theme({
     overflow: 'auto',
     fontFamily:
       'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-    lineHeight: '1.6',
+    lineHeight: '1.55',
     WebkitOverflowScrolling: 'touch',
   },
   '.cm-gutters': {
     backgroundColor: '#0f172a',
     borderRight: '1px solid #1e293b',
     color: '#64748b',
+    fontSize: '12px',
+  },
+  '.cm-lineNumbers .cm-gutterElement': {
+    padding: '0 6px 0 8px',
+    minWidth: '28px',
   },
   '.cm-content': {
-    paddingBottom: '40vh',
+    paddingTop: '6px',
+    paddingBottom: '45vh',
+  },
+  '.cm-selectionMatch': {
+    backgroundColor: 'rgba(56, 189, 248, 0.22)',
+    borderRadius: '2px',
+  },
+  '.cm-panels': {
+    backgroundColor: '#0f172a',
+    color: '#e2e8f0',
+    borderBottom: '1px solid #1e293b',
+  },
+  '.cm-panels.cm-panels-top': {
+    borderBottom: '1px solid #1e293b',
+  },
+  '.cm-search': {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: '6px',
+    padding: '8px 10px',
+    fontSize: '12px',
+  },
+  '.cm-search input.cm-textfield': {
+    backgroundColor: '#020617',
+    color: '#f1f5f9',
+    border: '1px solid #334155',
+    borderRadius: '0.5rem',
+    padding: '4px 8px',
+    fontSize: '16px',
+    lineHeight: '1.25',
+    minWidth: '120px',
+    flex: '1 1 120px',
+  },
+  '.cm-search button.cm-button': {
+    backgroundImage: 'none',
+    backgroundColor: '#1e293b',
+    color: '#e2e8f0',
+    border: '1px solid #334155',
+    borderRadius: '0.5rem',
+    padding: '4px 8px',
+    fontSize: '12px',
+  },
+  '.cm-search button.cm-button:active': {
+    backgroundColor: '#0284c7',
+    color: '#ffffff',
+  },
+  '.cm-search label': {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '4px',
+    color: '#94a3b8',
+    fontSize: '11px',
+  },
+  '.cm-search button[name="close"]': {
+    color: '#94a3b8',
+    fontSize: '16px',
+    padding: '2px 6px',
   },
   '.cm-tooltip.cm-tooltip-autocomplete': {
     backgroundColor: '#0f172a',
@@ -93,7 +167,8 @@ const mobileTheme = EditorView.theme({
     borderRadius: '0.75rem',
     overflow: 'hidden',
     boxShadow: '0 10px 25px rgba(0, 0, 0, 0.5)',
-    fontSize: '14px',
+    fontSize: '13px',
+    maxWidth: 'calc(100vw - 24px)',
   },
   '.cm-tooltip-autocomplete ul li': {
     padding: '6px 10px',
@@ -107,7 +182,7 @@ const mobileTheme = EditorView.theme({
     color: '#94a3b8',
     fontStyle: 'normal',
     marginLeft: '8px',
-    fontSize: '12px',
+    fontSize: '11px',
   },
   '.cm-tooltip.cm-completionInfo': {
     backgroundColor: '#0f172a',
@@ -116,16 +191,21 @@ const mobileTheme = EditorView.theme({
     color: '#cbd5e1',
     fontSize: '12px',
     padding: '6px 10px',
+    maxWidth: 'calc(100vw - 32px)',
   },
 });
 
 export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
-  function CodeEditor({ value, fileType, onChange }, ref) {
+  function CodeEditor({ value, fileType, lineWrapping = true, onChange }, ref) {
     const hostRef = useRef<HTMLDivElement | null>(null);
     const viewRef = useRef<EditorView | null>(null);
     const langCompartmentRef = useRef(new Compartment());
+    const wrapCompartmentRef = useRef(new Compartment());
     const initialValueRef = useRef(value);
     const initialFileTypeRef = useRef(fileType);
+    const initialWrapRef = useRef(lineWrapping);
+    const fileTypeRef = useRef(fileType);
+    fileTypeRef.current = fileType;
     const onChangeRef = useRef(onChange);
     onChangeRef.current = onChange;
 
@@ -182,6 +262,33 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
           startCompletion(view);
         }
       },
+      openSearch() {
+        const view = viewRef.current;
+        if (view) {
+          openSearchPanel(view);
+        }
+      },
+      formatDocument() {
+        const view = viewRef.current;
+        if (!view) {
+          return { ok: false, error: 'エディタが初期化されていません。' };
+        }
+        const current = view.state.doc.toString();
+        const result = formatCode(current, fileTypeRef.current);
+        if (!result.ok) {
+          return { ok: false, error: result.error };
+        }
+        if (result.formatted === current) {
+          return { ok: true, changed: false };
+        }
+        const prevCursor = view.state.selection.main.head;
+        const nextCursor = Math.min(prevCursor, result.formatted.length);
+        view.dispatch({
+          changes: { from: 0, to: current.length, insert: result.formatted },
+          selection: { anchor: nextCursor },
+        });
+        return { ok: true, changed: true };
+      },
       focus() {
         viewRef.current?.focus();
       },
@@ -201,15 +308,22 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
           history(),
           indentOnInput(),
           bracketMatching(),
+          closeBrackets(),
+          search({ top: true }),
+          highlightSelectionMatches(),
           syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
           oneDark,
           mobileTheme,
-          EditorView.lineWrapping,
+          wrapCompartmentRef.current.of(
+            initialWrapRef.current ? EditorView.lineWrapping : [],
+          ),
           langCompartmentRef.current.of(
             getLanguageExtension(initialFileTypeRef.current),
           ),
           keymap.of([
+            ...closeBracketsKeymap,
             ...completionKeymap,
+            ...searchKeymap,
             indentWithTab,
             ...defaultKeymap,
             ...historyKeymap,
@@ -251,10 +365,22 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       if (!view) {
         return;
       }
-      const currentDoc = view.state.doc.toString();
-      if (currentDoc !== value) {
+      view.dispatch({
+        effects: wrapCompartmentRef.current.reconfigure(
+          lineWrapping ? EditorView.lineWrapping : [],
+        ),
+      });
+    }, [lineWrapping]);
+
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) {
+        return;
+      }
+      const current = view.state.doc.toString();
+      if (current !== value) {
         view.dispatch({
-          changes: { from: 0, to: currentDoc.length, insert: value },
+          changes: { from: 0, to: current.length, insert: value },
         });
       }
     }, [value]);

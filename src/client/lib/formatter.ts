@@ -307,32 +307,162 @@ const VOID_HTML_TAGS = new Set([
 
 const RAW_HTML_TAGS = new Set(['pre', 'textarea', 'script', 'style']);
 
+function findRawCloseTag(
+  text: string,
+  tagName: string,
+  startIdx: number,
+  inPreComment: boolean,
+): { closeIndex: number; endIndex: number; inPreComment: boolean } {
+  const closePrefix = `</${tagName}`;
+  const lower = text.toLowerCase();
+  let commentOpen = tagName === 'pre' ? inPreComment : false;
+  let i = startIdx;
+
+  while (i < text.length) {
+    if (tagName === 'pre') {
+      if (commentOpen) {
+        const endComment = text.indexOf('-->', i);
+        if (endComment < 0) {
+          return { closeIndex: -1, endIndex: -1, inPreComment: true };
+        }
+        commentOpen = false;
+        i = endComment + 3;
+        continue;
+      }
+      if (text.startsWith('<!--', i)) {
+        commentOpen = true;
+        i += 4;
+        continue;
+      }
+    }
+
+    if (lower.startsWith(closePrefix, i)) {
+      let j = i + closePrefix.length;
+      while (j < text.length && (text[j] === ' ' || text[j] === '\t')) {
+        j++;
+      }
+      if (j < text.length && text[j] === '>') {
+        return { closeIndex: i, endIndex: j + 1, inPreComment: commentOpen };
+      }
+    }
+    i++;
+  }
+
+  return { closeIndex: -1, endIndex: -1, inPreComment: commentOpen };
+}
+
 function computeHtmlTagDelta(fragment: string): {
   delta: number;
   openedRawTag: string | null;
+  inPreComment: boolean;
 } {
   let delta = 0;
   let openedRawTag: string | null = null;
-  const tagRegex = /<(\/)?([a-zA-Z][\w-]*)(?:\s[^<>]*?)?(\/)?>/g;
-  let match: RegExpExecArray | null = tagRegex.exec(fragment);
-  while (match !== null) {
-    const isClose = Boolean(match[1]);
-    const tagName = match[2].toLowerCase();
-    const isSelfClose = Boolean(match[3]) || VOID_HTML_TAGS.has(tagName);
+  let inPreComment = false;
+  let i = 0;
+
+  while (i < fragment.length) {
+    if (openedRawTag !== null) {
+      const closed = findRawCloseTag(fragment, openedRawTag, i, inPreComment);
+      inPreComment = closed.inPreComment;
+      if (closed.closeIndex < 0) {
+        break;
+      }
+      delta--;
+      openedRawTag = null;
+      inPreComment = false;
+      i = closed.endIndex;
+      continue;
+    }
+
+    const lt = fragment.indexOf('<', i);
+    if (lt < 0) {
+      break;
+    }
+
+    if (fragment.startsWith('<!--', lt)) {
+      const endComment = fragment.indexOf('-->', lt + 4);
+      i = endComment < 0 ? fragment.length : endComment + 3;
+      continue;
+    }
+
+    if (fragment[lt + 1] === '!' || fragment[lt + 1] === '?') {
+      const gt = fragment.indexOf('>', lt + 2);
+      i = gt < 0 ? fragment.length : gt + 1;
+      continue;
+    }
+
+    let pos = lt + 1;
+    const isClose = fragment[pos] === '/';
+    if (isClose) {
+      pos++;
+    }
+
+    const nameStart = pos;
+    if (pos < fragment.length && /[a-zA-Z]/.test(fragment[pos])) {
+      pos++;
+      while (pos < fragment.length && /[\w-]/.test(fragment[pos])) {
+        pos++;
+      }
+    }
+    const tagName = fragment.slice(nameStart, pos).toLowerCase();
+    if (!tagName) {
+      i = lt + 1;
+      continue;
+    }
+
+    // Scan attributes respecting quoted strings so `<` / `>` inside attribute values do not break tag matching
+    let attrQuote: '"' | "'" | null = null;
+    let tagEnd = -1;
+    while (pos < fragment.length) {
+      const ch = fragment[pos];
+      if (attrQuote) {
+        if (ch === attrQuote) {
+          attrQuote = null;
+        }
+        pos++;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        attrQuote = ch;
+        pos++;
+        continue;
+      }
+      if (ch === '>') {
+        tagEnd = pos;
+        break;
+      }
+      pos++;
+    }
+
+    if (tagEnd < 0) {
+      break;
+    }
+
+    let beforeGt = tagEnd - 1;
+    while (
+      beforeGt > nameStart &&
+      (fragment[beforeGt] === ' ' || fragment[beforeGt] === '\t')
+    ) {
+      beforeGt--;
+    }
+    const isSelfClose =
+      (!isClose && fragment[beforeGt] === '/') || VOID_HTML_TAGS.has(tagName);
+
     if (isClose) {
       delta--;
-      if (openedRawTag === tagName) {
-        openedRawTag = null;
-      }
     } else if (!isSelfClose) {
       delta++;
       if (RAW_HTML_TAGS.has(tagName)) {
         openedRawTag = tagName;
+        inPreComment = false;
       }
     }
-    match = tagRegex.exec(fragment);
+
+    i = tagEnd + 1;
   }
-  return { delta, openedRawTag };
+
+  return { delta, openedRawTag, inPreComment };
 }
 
 function formatHtml(source: string): string {
@@ -341,19 +471,26 @@ function formatHtml(source: string): string {
   const out: string[] = [];
   let depth = 0;
   let inRawTag: string | null = null;
+  let inPreComment = false;
   let consecutiveBlanks = 0;
 
   for (const rawLine of rawLines) {
     if (inRawTag) {
       out.push(rawLine);
-      const closeRe = new RegExp(`</${inRawTag}\\s*>`, 'i');
-      const closeMatch = closeRe.exec(rawLine);
-      if (closeMatch) {
-        const afterClose = rawLine.slice(closeMatch.index);
+      const closed = findRawCloseTag(rawLine, inRawTag, 0, inPreComment);
+      inPreComment = closed.inPreComment;
+      if (closed.closeIndex >= 0) {
+        const afterClose = rawLine.slice(closed.endIndex);
         inRawTag = null;
-        const { delta, openedRawTag } = computeHtmlTagDelta(afterClose);
-        depth = Math.max(0, depth + delta);
+        inPreComment = false;
+        const {
+          delta,
+          openedRawTag,
+          inPreComment: nextPreComment,
+        } = computeHtmlTagDelta(afterClose);
+        depth = Math.max(0, depth - 1 + delta);
         inRawTag = openedRawTag;
+        inPreComment = nextPreComment;
       }
       consecutiveBlanks = 0;
       continue;
@@ -371,11 +508,16 @@ function formatHtml(source: string): string {
 
     const startsWithClose = /^<\/([a-zA-Z][\w-]*)/.test(trimmed);
     const lineDepth = Math.max(0, startsWithClose ? depth - 1 : depth);
-    const { delta, openedRawTag } = computeHtmlTagDelta(trimmed);
+    const {
+      delta,
+      openedRawTag,
+      inPreComment: nextPreComment,
+    } = computeHtmlTagDelta(trimmed);
     const body = openedRawTag ? rawLine.trimStart() : trimmed;
 
     out.push(`${INDENT.repeat(lineDepth)}${body}`);
     inRawTag = openedRawTag;
+    inPreComment = nextPreComment;
     depth = Math.max(0, depth + delta);
   }
 
@@ -406,6 +548,12 @@ export function formatCode(
   }
 
   if (fileType === 'HTML') {
+    if (source.includes('<?')) {
+      return {
+        ok: false,
+        error: 'GAS の <? ?> を含む HTML は整形できません。',
+      };
+    }
     return { ok: true, formatted: formatHtml(source) };
   }
 

@@ -28,6 +28,7 @@ interface ChainSegment {
   name: string;
   indexDepth: number;
   called: boolean;
+  isNew?: boolean;
 }
 
 export interface LocalSymbolInfo {
@@ -340,7 +341,6 @@ function parseChainSegmentsBackward(
     if (!seg || !isIdentStart(seg[0])) {
       break;
     }
-    reversedSegments.push({ name: seg, indexDepth, called });
 
     let dotIdx = i;
     while (
@@ -350,12 +350,20 @@ function parseChainSegmentsBackward(
       dotIdx--;
     }
     if (dotIdx > 0 && text[dotIdx - 1] === '.') {
+      reversedSegments.push({ name: seg, indexDepth, called });
       i = dotIdx - 1;
       if (i > 0 && text[i - 1] === '?') {
         i--;
       }
       continue;
     }
+
+    // Check if the root segment is preceded by `new ` (e.g. `new Date().`)
+    const isNew =
+      dotIdx >= 3 &&
+      text.slice(dotIdx - 3, dotIdx) === 'new' &&
+      (dotIdx === 3 || !isIdentChar(text[dotIdx - 4]));
+    reversedSegments.push({ name: seg, indexDepth, called, isNew });
     break;
   }
 
@@ -489,7 +497,9 @@ function resolveChainType(
   }
 
   const [root, ...rest] = segments;
-  let currentType: string | undefined = localSymbols.get(root.name)?.type;
+  let currentType: string | undefined = root.isNew
+    ? resolveTypeName(root.name, data)
+    : localSymbols.get(root.name)?.type;
   if (!currentType) {
     if (root.called) {
       currentType = ownGet(JS_CALL_RETURN_TYPES, root.name);
@@ -618,20 +628,34 @@ function inferExpressionType(
   return resolveChainType(segments, data, localSymbols);
 }
 
-/**
- * Mask line comments (`//...`), non-JSDoc block comments (`/*...*\/`),
- * and multi-line template literal contents with spaces while preserving character offsets
- * so regex-based symbol collection ignores declarations written inside comments or templates.
- */
-function maskNonCodeForScan(source: string): string {
-  const chars = source.split('');
-  let i = 0;
-  let quote: '"' | "'" | null = null;
-  const templateStack: number[] = [];
+interface ScanLexState {
+  quote: '"' | "'" | null;
+  inBlockComment: boolean;
+  isJsDoc: boolean;
+  templateStack: number[];
+}
 
-  while (i < chars.length) {
-    const ch = chars[i];
-    const next = chars[i + 1];
+function advanceLexStatePrefix(source: string, endIdx: number): ScanLexState {
+  let quote: '"' | "'" | null = null;
+  let inBlockComment = false;
+  let isJsDoc = false;
+  const templateStack: number[] = [];
+  let i = 0;
+
+  while (i < endIdx) {
+    const ch = source[i];
+    const next = i + 1 < endIdx ? source[i + 1] : '';
+
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        isJsDoc = false;
+        i += 2;
+        continue;
+      }
+      i++;
+      continue;
+    }
 
     if (quote) {
       if (ch === '\\') {
@@ -641,6 +665,165 @@ function maskNonCodeForScan(source: string): string {
       if (ch === quote || ch === '\n') {
         quote = null;
       }
+      i++;
+      continue;
+    }
+
+    const inTemplateChars =
+      templateStack.length > 0 &&
+      templateStack[templateStack.length - 1] === -1;
+
+    if (inTemplateChars) {
+      if (ch === '\\') {
+        i += 2;
+        continue;
+      }
+      if (ch === '`') {
+        templateStack.pop();
+        i++;
+        continue;
+      }
+      if (ch === '$' && next === '{') {
+        templateStack[templateStack.length - 1] = 0;
+        i += 2;
+        continue;
+      }
+      i++;
+      continue;
+    }
+
+    if (ch === '/' && next === '/') {
+      const nl = source.indexOf('\n', i + 2);
+      i = nl < 0 || nl >= endIdx ? endIdx : nl + 1;
+      continue;
+    }
+
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      isJsDoc = source[i + 2] === '*' && source[i + 3] !== '/';
+      i += 2;
+      continue;
+    }
+
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      i++;
+      continue;
+    }
+
+    if (ch === '`') {
+      templateStack.push(-1);
+      i++;
+      continue;
+    }
+
+    const inTemplateExpr =
+      templateStack.length > 0 && templateStack[templateStack.length - 1] >= 0;
+    if (inTemplateExpr) {
+      if (ch === '{') {
+        templateStack[templateStack.length - 1]++;
+      } else if (ch === '}') {
+        if (templateStack[templateStack.length - 1] === 0) {
+          templateStack[templateStack.length - 1] = -1;
+        } else {
+          templateStack[templateStack.length - 1]--;
+        }
+      }
+    }
+
+    i++;
+  }
+
+  return { quote, inBlockComment, isJsDoc, templateStack };
+}
+
+/**
+ * Mask prose inside a JSDoc comment body (`/** ... *\/`) while preserving
+ * `@param {Type} name` and `@type {Type}` tags plus newlines and character offsets.
+ */
+function maskJsDocBodySegment(
+  chars: string[],
+  bodyStart: number,
+  bodyEnd: number,
+): void {
+  const segment = chars.slice(bodyStart, bodyEnd).join('');
+  const keep = new Uint8Array(segment.length);
+  const tagRe = /@param\s+\{[^}]+\}\s+[A-Za-z_$][\w$]*|@type\s+\{[^}]+\}/g;
+  for (const m of segment.matchAll(tagRe)) {
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    for (let k = start; k < end; k++) {
+      keep[k] = 1;
+    }
+  }
+  for (let k = 0; k < segment.length; k++) {
+    if (!keep[k] && chars[bodyStart + k] !== '\n') {
+      chars[bodyStart + k] = ' ';
+    }
+  }
+}
+
+/**
+ * Mask line comments (`//...`), non-JSDoc block comments (`/*...*\/`),
+ * JSDoc prose outside `@param`/`@type`, normal string contents, and
+ * template literal contents with spaces while preserving character offsets.
+ */
+function maskNonCodeForScan(
+  source: string,
+  initialState?: ScanLexState,
+): string {
+  const chars = source.split('');
+  let i = 0;
+  let quote: '"' | "'" | null = initialState?.quote ?? null;
+  let inBlockComment = initialState?.inBlockComment ?? false;
+  let isJsDoc = initialState?.isJsDoc ?? false;
+  const templateStack: number[] = initialState
+    ? [...initialState.templateStack]
+    : [];
+
+  while (i < chars.length) {
+    const ch = chars[i];
+    const next = chars[i + 1];
+
+    if (inBlockComment) {
+      const bodyStart = i;
+      while (i < chars.length) {
+        if (chars[i] === '*' && chars[i + 1] === '/') {
+          if (isJsDoc) {
+            maskJsDocBodySegment(chars, bodyStart, i);
+          } else {
+            chars[i] = ' ';
+            chars[i + 1] = ' ';
+          }
+          i += 2;
+          inBlockComment = false;
+          isJsDoc = false;
+          break;
+        }
+        if (!isJsDoc && chars[i] !== '\n') {
+          chars[i] = ' ';
+        }
+        i++;
+      }
+      if (inBlockComment && isJsDoc) {
+        maskJsDocBodySegment(chars, bodyStart, chars.length);
+      }
+      continue;
+    }
+
+    if (quote) {
+      if (ch === '\\') {
+        if (chars[i] !== '\n') chars[i] = ' ';
+        if (i + 1 < chars.length && chars[i + 1] !== '\n') chars[i + 1] = ' ';
+        i += 2;
+        continue;
+      }
+      if (ch === quote || ch === '\n') {
+        quote = null;
+        i++;
+        continue;
+      }
+      chars[i] = ' ';
       i++;
       continue;
     }
@@ -682,24 +865,17 @@ function maskNonCodeForScan(source: string): string {
       continue;
     }
 
-    // Block comment (keep JSDoc `/** ... */` intact for @param/@type extraction)
+    // Block comment (keep JSDoc `/** ... */` delimiters and @param/@type intact)
     if (ch === '/' && next === '*') {
-      const isJsDoc = chars[i + 2] === '*' && chars[i + 3] !== '/';
-      i += 2;
-      while (i < chars.length) {
-        if (chars[i] === '*' && chars[i + 1] === '/') {
-          if (!isJsDoc) {
-            chars[i] = ' ';
-            chars[i + 1] = ' ';
-          }
-          i += 2;
-          break;
-        }
-        if (!isJsDoc && chars[i] !== '\n') {
-          chars[i] = ' ';
-        }
-        i++;
+      isJsDoc = chars[i + 2] === '*' && chars[i + 3] !== '/';
+      if (!isJsDoc) {
+        chars[i] = ' ';
+        chars[i + 1] = ' ';
+        i += 2;
+      } else {
+        i += 3;
       }
+      inBlockComment = true;
       continue;
     }
 
@@ -735,6 +911,58 @@ function maskNonCodeForScan(source: string): string {
   return chars.join('');
 }
 
+const MAX_INIT_EXPR_CHARS = 512;
+
+/**
+ * Extract an initializer expression starting at `startIdx`, spanning multiple lines
+ * while parentheses/brackets/braces or quotes remain open.
+ */
+function extractInitializerExpr(source: string, startIdx: number): string {
+  const limit = Math.min(source.length, startIdx + MAX_INIT_EXPR_CHARS);
+  let depth = 0;
+  let quote: '"' | "'" | '`' | null = null;
+  let i = startIdx;
+
+  while (i < limit) {
+    const ch = source[i];
+    if (quote) {
+      if (ch === '\\') {
+        i += 2;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+      }
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      i++;
+      continue;
+    }
+    if (ch === '(' || ch === '[' || ch === '{') {
+      depth++;
+      i++;
+      continue;
+    }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      if (depth === 0) {
+        break;
+      }
+      depth--;
+      i++;
+      continue;
+    }
+    if (depth === 0 && (ch === ';' || ch === '\n')) {
+      break;
+    }
+    i++;
+  }
+
+  return source.slice(startIdx, i).trim();
+}
+
 const MAX_DOC_SCAN_CHARS = 32_000;
 
 /**
@@ -746,11 +974,11 @@ export function collectLocalSymbols(
   data: GasCompletionsData,
 ): Map<string, LocalSymbolInfo> {
   const symbols = new Map<string, LocalSymbolInfo>();
-  const rawSlice =
-    docText.length > MAX_DOC_SCAN_CHARS
-      ? docText.slice(-MAX_DOC_SCAN_CHARS)
-      : docText;
-  const text = maskNonCodeForScan(rawSlice);
+  const sliceStart = Math.max(0, docText.length - MAX_DOC_SCAN_CHARS);
+  const initialState =
+    sliceStart > 0 ? advanceLexStatePrefix(docText, sliceStart) : undefined;
+  const rawSlice = sliceStart > 0 ? docText.slice(sliceStart) : docText;
+  const text = maskNonCodeForScan(rawSlice, initialState);
 
   // 1. Collect JSDoc @param {Type} name annotations
   const jsdocParamRe = /@param\s+\{([^}]+)\}\s+([A-Za-z_$][\w$]*)/g;
@@ -782,8 +1010,8 @@ export function collectLocalSymbols(
   }
 
   // 3. Scan statements sequentially so chained variable declarations propagate types
-  const varDeclRe =
-    /(?:\/\*\*(?:(?!\*\/)[\s\S])*?@type\s+\{([^}]+)\}(?:(?!\*\/)[\s\S])*?\*\/\s*)?\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([^\n;]+)/g;
+  const varDeclHeadRe =
+    /(?:\/\*\*(?:(?!\*\/)[\s\S])*?@type\s+\{([^}]+)\}(?:(?!\*\/)[\s\S])*?\*\/\s*)?\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*/g;
   const forOfHeadRe =
     /\bfor\s*\(\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s+of\s+/g;
   const arrayCbRe =
@@ -807,13 +1035,19 @@ export function collectLocalSymbols(
 
   const events: ScanEvent[] = [];
 
-  for (const m of text.matchAll(varDeclRe)) {
+  for (const m of text.matchAll(varDeclHeadRe)) {
+    const matchIndex = m.index ?? 0;
+    const exprStart = matchIndex + m[0].length;
+    const expr = extractInitializerExpr(text, exprStart);
+    if (!expr) {
+      continue;
+    }
     events.push({
-      index: m.index ?? 0,
+      index: matchIndex,
       kind: 'var',
       jsdocType: m[1],
       name: m[2],
-      expr: m[3],
+      expr,
     });
   }
   for (const m of text.matchAll(forOfHeadRe)) {

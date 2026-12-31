@@ -204,4 +204,50 @@ describe('formatter', () => {
       );
     }
   });
+
+  it('handles quoted angle brackets in HTML attributes, same-line raw tags, <pre> comments, and refuses GAS <? ?> scriptlets', () => {
+    const quotedAttr = [
+      '<textarea title="a < b > c">',
+      '   keep',
+      '',
+      '',
+      'end',
+      '</textarea>',
+    ].join('\n');
+    const quotedRes = formatCode(quotedAttr, 'HTML');
+    expect(quotedRes.ok).toBe(true);
+    if (quotedRes.ok) {
+      expect(quotedRes.formatted).toContain('\n   keep\n\n\nend\n');
+    }
+
+    const sameLineScript = [
+      '<script>const marker = "<textarea></textarea>";',
+      'const result = `a',
+      '   keep',
+      'end`;',
+      '</script>',
+    ].join('\n');
+    const scriptRes = formatCode(sameLineScript, 'HTML');
+    expect(scriptRes.ok).toBe(true);
+    if (scriptRes.ok) {
+      expect(scriptRes.formatted).toContain('\n   keep\nend`;\n');
+    }
+
+    const preComment = ['<pre>', '<!-- </pre> -->', '   keep', '</pre>'].join(
+      '\n',
+    );
+    const preRes = formatCode(preComment, 'HTML');
+    expect(preRes.ok).toBe(true);
+    if (preRes.ok) {
+      expect(preRes.formatted).toContain('\n   keep\n</pre>');
+    }
+
+    const scriptletHtml = [
+      '<div>',
+      '<? const text = `a\n   keep\nend`; ?>',
+      '</div>',
+    ].join('\n');
+    const scriptletRes = formatCode(scriptletHtml, 'HTML');
+    expect(scriptletRes.ok).toBe(false);
+  });
 });

@@ -211,4 +211,56 @@ describe('gas-completion', () => {
     expect(itRes?.options.some((o) => o.label === 'next')).toBe(true);
     expect(itRes?.options.some((o) => o.label === 'push')).toBe(false);
   });
+
+  it('distinguishes new Date(). from Date(). and supports multiline initializers', () => {
+    const newDateRes = resolveGasCompletions('new Date().', data);
+    expect(newDateRes?.options.some((o) => o.label === 'getMonth')).toBe(true);
+    expect(newDateRes?.options.some((o) => o.label === 'trim')).toBe(false);
+
+    const callDateRes = resolveGasCompletions('Date().', data);
+    expect(callDateRes?.options.some((o) => o.label === 'trim')).toBe(true);
+
+    const doc = [
+      'const arr = [',
+      '  1, 2,',
+      '];',
+      'const d = new Date(',
+      '  2026, 0, 1,',
+      ');',
+      'const s = "a;b";',
+    ].join('\n');
+    expect(
+      resolveGasCompletions('arr.', data, false, doc)?.options.some(
+        (o) => o.label === 'map',
+      ),
+    ).toBe(true);
+    expect(
+      resolveGasCompletions('d.', data, false, doc)?.options.some(
+        (o) => o.label === 'getFullYear',
+      ),
+    ).toBe(true);
+    expect(
+      resolveGasCompletions('s.', data, false, doc)?.options.some(
+        (o) => o.label === 'trim',
+      ),
+    ).toBe(true);
+  });
+
+  it('ignores declarations inside normal strings, JSDoc prose, and preserves lexical state across 32k slice boundary', () => {
+    const doc = [
+      'log("const SpreadsheetApp = 1;");',
+      '/** Example: const GmailApp = 1; */',
+      'SpreadsheetApp.',
+    ].join('\n');
+    const ssRes = resolveGasCompletions('SpreadsheetApp.', data, false, doc);
+    expect(ssRes?.options.some((o) => o.label === 'openById')).toBe(true);
+    expect(ssRes?.options.some((o) => o.label === 'toFixed')).toBe(false);
+
+    const gmailRes = resolveGasCompletions('GmailApp.', data, false, doc);
+    expect(gmailRes?.options.some((o) => o.label === 'search')).toBe(true);
+
+    const longDoc = `const big = \`${'x'.repeat(33_000)}\`;\nconst text = "ok";\ntext.`;
+    const longRes = resolveGasCompletions('text.', data, false, longDoc);
+    expect(longRes?.options.some((o) => o.label === 'trim')).toBe(true);
+  });
 });

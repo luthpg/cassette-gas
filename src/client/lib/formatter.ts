@@ -307,6 +307,27 @@ const VOID_HTML_TAGS = new Set([
 
 const RAW_HTML_TAGS = new Set(['pre', 'textarea', 'script', 'style']);
 
+function matchesAsciiCaseInsensitive(
+  text: string,
+  index: number,
+  lowerAsciiTarget: string,
+): boolean {
+  const len = lowerAsciiTarget.length;
+  if (index + len > text.length) {
+    return false;
+  }
+  for (let k = 0; k < len; k++) {
+    let code = text.charCodeAt(index + k);
+    if (code >= 65 && code <= 90) {
+      code += 32;
+    }
+    if (code !== lowerAsciiTarget.charCodeAt(k)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function findRawCloseTag(
   text: string,
   tagName: string,
@@ -314,29 +335,33 @@ function findRawCloseTag(
   inPreComment: boolean,
 ): { closeIndex: number; endIndex: number; inPreComment: boolean } {
   const closePrefix = `</${tagName}`;
-  const lower = text.toLowerCase();
   let commentOpen = tagName === 'pre' ? inPreComment : false;
   let i = startIdx;
 
   while (i < text.length) {
-    if (tagName === 'pre') {
-      if (commentOpen) {
-        const endComment = text.indexOf('-->', i);
-        if (endComment < 0) {
-          return { closeIndex: -1, endIndex: -1, inPreComment: true };
-        }
-        commentOpen = false;
-        i = endComment + 3;
-        continue;
+    if (tagName === 'pre' && commentOpen) {
+      const endComment = text.indexOf('-->', i);
+      if (endComment < 0) {
+        return { closeIndex: -1, endIndex: -1, inPreComment: true };
       }
-      if (text.startsWith('<!--', i)) {
-        commentOpen = true;
-        i += 4;
-        continue;
-      }
+      commentOpen = false;
+      i = endComment + 3;
+      continue;
     }
 
-    if (lower.startsWith(closePrefix, i)) {
+    const lt = text.indexOf('<', i);
+    if (lt < 0) {
+      return { closeIndex: -1, endIndex: -1, inPreComment: false };
+    }
+    i = lt;
+
+    if (tagName === 'pre' && text.startsWith('<!--', i)) {
+      commentOpen = true;
+      i += 4;
+      continue;
+    }
+
+    if (matchesAsciiCaseInsensitive(text, i, closePrefix)) {
       let j = i + closePrefix.length;
       while (j < text.length && (text[j] === ' ' || text[j] === '\t')) {
         j++;

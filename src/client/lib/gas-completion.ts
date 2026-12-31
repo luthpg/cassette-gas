@@ -562,7 +562,8 @@ function parseLeadingLiteralOrConstructor(
   }
 
   // Regex literal
-  const regexMatch = /^\/(?:\\.|[^/\\\n])+\/[gimsuy]*/.exec(expr);
+  const regexMatch =
+    /^\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n])+\/[dgimsuvy]*/.exec(expr);
   if (regexMatch) {
     return { baseType: 'JS.RegExp', restIndex: regexMatch[0].length };
   }
@@ -911,7 +912,51 @@ function maskNonCodeForScan(
   return chars.join('');
 }
 
-const MAX_INIT_EXPR_CHARS = 512;
+const MAX_INIT_EXPR_CHARS = 8192;
+
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  'return',
+  'typeof',
+  'void',
+  'delete',
+  'in',
+  'of',
+  'instanceof',
+  'new',
+  'case',
+  'yield',
+  'await',
+  'throw',
+]);
+
+function canStartRegexInExpr(
+  source: string,
+  startIdx: number,
+  slashIdx: number,
+): boolean {
+  let k = slashIdx - 1;
+  while (k >= startIdx && /\s/.test(source[k])) {
+    k--;
+  }
+  if (k < startIdx) {
+    return true;
+  }
+  const prev = source[k];
+  if (/[([{,;:?=!&|^~+\-*%<>]/.test(prev)) {
+    return true;
+  }
+  if (/[A-Za-z0-9_$]/.test(prev)) {
+    let wordStart = k;
+    while (
+      wordStart > startIdx &&
+      /[A-Za-z0-9_$]/.test(source[wordStart - 1])
+    ) {
+      wordStart--;
+    }
+    return REGEX_PRECEDING_KEYWORDS.has(source.slice(wordStart, k + 1));
+  }
+  return false;
+}
 
 /**
  * Extract an initializer expression starting at `startIdx`, spanning multiple lines
@@ -940,6 +985,32 @@ function extractInitializerExpr(source: string, startIdx: number): string {
       quote = ch;
       i++;
       continue;
+    }
+    if (ch === '/' && canStartRegexInExpr(source, startIdx, i)) {
+      let r = i + 1;
+      let inClass = false;
+      let closed = false;
+      while (r < limit && source[r] !== '\n') {
+        const rch = source[r];
+        if (rch === '\\') {
+          r += 2;
+          continue;
+        }
+        if (rch === '[') {
+          inClass = true;
+        } else if (rch === ']') {
+          inClass = false;
+        } else if (rch === '/' && !inClass) {
+          r++;
+          closed = true;
+          break;
+        }
+        r++;
+      }
+      if (closed) {
+        i = r;
+        continue;
+      }
     }
     if (ch === '(' || ch === '[' || ch === '{') {
       depth++;

@@ -263,4 +263,18 @@ describe('gas-completion', () => {
     const longRes = resolveGasCompletions('text.', data, false, longDoc);
     expect(longRes?.options.some((o) => o.label === 'trim')).toBe(true);
   });
+
+  it('infers types for long single-line literals and regex literals containing brackets', () => {
+    const longStrDoc = `const msg = "${'a'.repeat(700)}";\nmsg.`;
+    const strRes = resolveGasCompletions('msg.', data, false, longStrDoc);
+    expect(strRes?.options.some((o) => o.label === 'trim')).toBe(true);
+
+    const longArrDoc = `const items = [${Array.from({ length: 300 }, (_, idx) => idx).join(',')}];\nitems.`;
+    const arrRes = resolveGasCompletions('items.', data, false, longArrDoc);
+    expect(arrRes?.options.some((o) => o.label === 'map')).toBe(true);
+
+    const regexDoc = 'const re = /[)]/;\nre.';
+    const regexRes = resolveGasCompletions('re.', data, false, regexDoc);
+    expect(regexRes?.options.some((o) => o.label === 'test')).toBe(true);
+  });
 });

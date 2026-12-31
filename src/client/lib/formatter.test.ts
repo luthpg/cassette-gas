@@ -250,4 +250,30 @@ describe('formatter', () => {
     const scriptletRes = formatCode(scriptletHtml, 'HTML');
     expect(scriptletRes.ok).toBe(false);
   });
+
+  it('matches HTML raw close tags with ASCII case-insensitivity even after expanding Unicode characters', () => {
+    const html = [
+      '<div>',
+      '<textarea>İ</TEXTAREA>',
+      '<p>after</p>',
+      '</div>',
+    ].join('\n');
+    const res = formatCode(html, 'HTML');
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.formatted).toBe(
+        [
+          '<div>',
+          '  <textarea>İ</TEXTAREA>',
+          '  <p>after</p>',
+          '</div>',
+          '',
+        ].join('\n'),
+      );
+    }
+
+    const repeated = `${'<pre>x</pre>'.repeat(500)}\n<p>ok</p>`;
+    const repeatedRes = formatCode(repeated, 'HTML');
+    expect(repeatedRes.ok).toBe(true);
+  });
 });

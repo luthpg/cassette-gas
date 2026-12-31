@@ -17,3 +17,9 @@ body,
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+@media (max-width: 768px), (pointer: coarse) {
+  .cm-editor .cm-tooltip.cm-completionInfo {
+    display: none;
+  }
+}

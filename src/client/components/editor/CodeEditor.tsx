@@ -165,10 +165,12 @@ const mobileTheme = EditorView.theme({
     backgroundColor: '#0f172a',
     border: '1px solid #334155',
     borderRadius: '0.75rem',
-    overflow: 'hidden',
     boxShadow: '0 10px 25px rgba(0, 0, 0, 0.5)',
     fontSize: '13px',
     maxWidth: 'calc(100vw - 24px)',
+  },
+  '.cm-tooltip.cm-tooltip-autocomplete > ul': {
+    borderRadius: '0.75rem',
   },
   '.cm-tooltip-autocomplete ul li': {
     padding: '6px 10px',
